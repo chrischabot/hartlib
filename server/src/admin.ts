@@ -1,6 +1,6 @@
 // Owner-only upkeep: bringing a folder library into the catalogue, and rebuilding the semantic index.
-import { type Env, json } from "./core";
-import { type MediaRow, mediaText, semanticMedia } from "./media";
+import { type Env, indexing, json, unindexing } from "./core";
+import { finishMedia, type MediaRow, mediaText, semanticMedia } from "./media";
 import type { BookReview, Evidence, FactData, SourceData } from "./records";
 import { sourceText } from "./sources";
 import { embeds, footnotes, normalizeText, parts, splitChapters } from "./text";
@@ -74,12 +74,8 @@ const SOURCE_COLUMNS = [
 export async function importRecords(env: Env, body: ImportBody): Promise<Record<string, number>> {
 	const statements: D1PreparedStatement[] = [];
 	const done: Record<string, number> = {};
-	const index = (kind: string, ref: string, part: string, title: string, text: string): void => {
-		statements.push(env.DB.prepare("DELETE FROM search_idx WHERE ref = ? AND part = ?").bind(ref, part));
-		statements.push(
-			env.DB.prepare("INSERT INTO search_idx (kind, ref, part, title, body) VALUES (?, ?, ?, ?, ?)").bind(kind, ref, part, title, text.slice(0, 400_000)),
-		);
-	};
+	const index = (kind: string, ref: string, part: string, title: string, text: string): void =>
+		void statements.push(...indexing(env, kind, ref, part, title, text));
 
 	for (const { row, text, blob_key } of body.sources ?? []) {
 		const data: SourceData & Record<string, unknown> = {};
@@ -110,7 +106,7 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 			env.DB.prepare("DELETE FROM source_text WHERE id = ?").bind(row.id),
 			...parts(text).map((part, i) => env.DB.prepare("INSERT INTO source_text (id, part, text) VALUES (?, ?, ?)").bind(row.id, i, part)),
 		);
-		statements.push(env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(row.id));
+		statements.push(...unindexing(env, [row.id]));
 		for (const [i, part] of parts(text).entries()) index(row.specimen ? "specimen" : "source", row.id, `text:${i}`, row.title, part);
 		done.sources = (done.sources ?? 0) + 1;
 	}
@@ -149,7 +145,7 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 				JSON.stringify(data),
 			),
 		);
-		if (fact.status === "retired") statements.push(env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(fact.id));
+		if (fact.status === "retired") statements.push(...unindexing(env, [fact.id]));
 		else index("fact", fact.id, "text", [fact.subject, fact.key].filter(Boolean).join(" "), `${fact.text}\n${fact.attribution}`);
 		done.facts = (done.facts ?? 0) + 1;
 	}
@@ -190,12 +186,8 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 				),
 			);
 		}
-		statements.push(env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(id));
-		for (const [name, chapter] of splitChapters(text)) {
-			statements.push(
-				env.DB.prepare("INSERT INTO search_idx (kind, ref, part, title, body) VALUES ('book', ?, ?, ?, ?)").bind(id, name, `${title}: ${name}`, chapter),
-			);
-		}
+		statements.push(...unindexing(env, [id]));
+		for (const [name, chapter] of splitChapters(text)) index("book", id, name, `${title}: ${name}`, chapter);
 		done.books = (done.books ?? 0) + 1;
 	}
 
@@ -287,6 +279,8 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 		}));
 	} else if (kind === "media") {
 		const found = await env.DB.prepare("SELECT * FROM media WHERE id > ? ORDER BY id LIMIT ?").bind(after, count).all<MediaRow>();
+		// An item whose adding was cut short is made whole here too, or no search would find it.
+		for (const m of found.results) await finishMedia(env, m);
 		for (const m of found.results) rows.push({ id: m.id, name: `media-${m.id}.md`, content: semanticMedia(m, await mediaText(env, m.id)) });
 	} else {
 		const found = await env.DB.prepare(

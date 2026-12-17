@@ -1,5 +1,5 @@
 // Purging: the owner removes a source's content for good, because it should not be held at all.
-import { type Env, type Lane, logEvent, need, refuse, unindexSemantic } from "./core";
+import { type Env, type Lane, logEvent, need, refuse, unindexing, unindexSemantic } from "./core";
 import { retireRestingOn } from "./facts";
 import { getSource } from "./sources";
 import { today } from "./text";
@@ -14,7 +14,7 @@ export async function purgeSource(env: Env, lane: Lane, id: string, why: string)
 		env.DB.prepare("DELETE FROM source_text WHERE id = ?").bind(id),
 		env.DB.prepare("INSERT INTO source_text (id, part, text) VALUES (?, 0, ?)").bind(id, `[purged ${today()}: ${why}]`),
 		env.DB.prepare("UPDATE sources SET status = 'purged', blob_key = NULL WHERE id = ?").bind(id),
-		env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(id),
+		...unindexing(env, [id]),
 	]);
 	const retired = await retireRestingOn(env, lane, id, why);
 	const left = await unindexSemantic(env, [`source-${id}.md`]);

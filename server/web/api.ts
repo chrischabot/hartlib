@@ -88,6 +88,15 @@ export async function loadFacts(ids: string[]): Promise<Fact[]> {
 
 // --- media
 
+class Failure extends Error {
+	constructor(
+		words: string,
+		readonly status: number,
+	) {
+		super(words);
+	}
+}
+
 /** Sends a change and returns the answer, or throws what the library said was wrong, in words fit to show. */
 async function change<T>(method: string, path: string, body?: unknown): Promise<T> {
 	const response = await fetch(path, {
@@ -103,7 +112,7 @@ async function change<T>(method: string, path: string, body?: unknown): Promise<
 	} catch {
 		// A refused file is answered in plain text.
 	}
-	throw new Error(words.replace(/^REFUSED: /, "").trim() || `It did not work (${response.status}).`);
+	throw new Failure(words.replace(/^REFUSED: /, "").trim() || `It did not work (${response.status}).`, response.status);
 }
 
 export const loadMedia = (query: string, signal?: AbortSignal): Promise<MediaPage> => get<MediaPage>(`/api/media?${query}`, signal);
@@ -114,5 +123,13 @@ export const deleteItem = (id: string): Promise<{ said: string }> => change("DEL
 export const loadAttached = (book: string): Promise<Attached> => get<Attached>(`/api/attached/${book}`);
 export const setAttached = (on: boolean, media: string, book: string, chapter: string): Promise<{ said: string }> =>
 	change("POST", on ? "/api/attach" : "/api/detach", { media, book, chapter });
-export const sendFile = (file: File, about: Record<string, string>): Promise<{ id: string; held: boolean }> =>
-	change("PUT", `/media?${new URLSearchParams({ name: file.name, ...about })}`, file);
+/** Sends a file, and sends it again while the library is busy: it is never doubled. */
+export async function sendFile(file: File, about: Record<string, string>, tries = 5): Promise<{ id: string; held: boolean }> {
+	try {
+		return await change("PUT", `/media?${new URLSearchParams({ name: file.name, ...about })}`, file);
+	} catch (error) {
+		if (tries <= 1 || (error instanceof Failure && error.status < 500)) throw error;
+		await new Promise((resolve) => setTimeout(resolve, (6 - tries) * 2000));
+		return sendFile(file, about, tries - 1);
+	}
+}

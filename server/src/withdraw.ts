@@ -1,4 +1,4 @@
-import { type Env, type Lane, logEvent, need, refuse, unindexSemantic } from "./core";
+import { type Env, type Lane, logEvent, need, refuse, unindexing, unindexSemantic } from "./core";
 
 /**
  * The owner takes back work that should never have been filed, such as a debugging session
@@ -122,7 +122,7 @@ export async function withdraw(env: Env, lane: Lane, args: { id: string; why?: s
 
 	const refs = holds(removed);
 	await db.batch([
-		db.prepare(`DELETE FROM search_idx WHERE ref IN (${refs})`).bind(list(removed)),
+		...unindexing(env, removed),
 		...(bookIds.length
 			? [
 					db.prepare(`DELETE FROM marks WHERE book IN (${holds(bookIds)})`).bind(list(bookIds)),

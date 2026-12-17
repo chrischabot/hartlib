@@ -3,7 +3,8 @@ import { attach } from "./attachments";
 import { chapterAt } from "./books";
 import { type Env, json, type Lane, laneNamed, need, nextId, Refusal } from "./core";
 import { isPlainText, PDF } from "./file-types";
-import { type About, getMedia, keepMedia, linkOpens, type MediaRow, opensTo, type PictureSize, picture } from "./media";
+import { type About, getMedia, keepMedia, linkOpens, type MediaRow, opensTo } from "./media";
+import { type PictureSize, picture } from "./pictures";
 import { now } from "./text";
 
 /** Cloudflare refuses a request over 100 MB before the Worker sees it. */
@@ -26,8 +27,8 @@ export async function openUpload(env: Env, lane: Lane, about: Intake["media"]): 
 	const address = `${env.ORIGIN}/upload/${token}/`;
 	return [
 		"Send any number of files here for an hour, up to 95 MB each. curl puts the file's name after the last slash.",
-		`  curl -sS -T FILE "${address}"`,
-		`  for f in FOLDER/*; do curl -sS -T "$f" "${address}"; done`,
+		`  curl -sS --retry 5 -T FILE "${address}"`,
+		`  for f in FOLDER/*; do curl -sS --retry 5 -T "$f" "${address}"; done`,
 		"Each reply gives the file's id. A file the library already holds keeps the id it has.",
 		"Then read each picture's id to look at it, and describe it with media, action update: search finds a picture only by what is said about it.",
 	].join("\n");
@@ -87,7 +88,26 @@ const fileName = (name: string): string =>
 		.trim()
 		.slice(-200);
 
-export async function mediaRoutes(request: Request, env: Env, ctx: ExecutionContext, url: URL, laneOf: () => Promise<Lane | null>): Promise<Response | null> {
+/** What D1 says when it has more to do than it can, or was restarted for that reason. It passes in seconds. */
+const BUSY = /overloaded|CPU time limit|was reset|reset because|connection lost|too many requests/i;
+
+/** A fault while a file is on its way is answered in words, because whoever sent it has to know whether to send it again. */
+export async function mediaRoutes(...args: Parameters<typeof route>): Promise<Response | null> {
+	try {
+		return await route(...args);
+	} catch (error) {
+		console.error("media", error);
+		const busy = BUSY.test(String(error));
+		const reply = text(
+			`${busy ? "The library is busy." : "The library could not finish this."} Send it again${busy ? " in a few seconds" : ""}: a file that did arrive is not doubled, and what was left undone is completed.`,
+			busy ? 503 : 500,
+		);
+		if (busy) reply.headers.set("Retry-After", "3");
+		return reply;
+	}
+}
+
+async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL, laneOf: () => Promise<Lane | null>): Promise<Response | null> {
 	const sending = request.method === "PUT" || request.method === "POST";
 
 	// An address opened by the media tool. It takes any number of files for an hour, each under its own name.

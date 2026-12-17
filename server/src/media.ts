@@ -1,8 +1,8 @@
 // Media: the owner's own pictures, documents, slides and recordings, kept beside the books they illustrate. A source is
 // evidence from somewhere else and answers for a fact; a media item is material, and answers to its title and description.
-import { type Env, indexSemantic, indexText, json, type Lane, logEvent, need, nextId, refuse, unindexSemantic } from "./core";
+import { type Env, eventOf, indexing, indexSemantic, json, type Lane, logEvent, need, nextId, refuse, unindexing, unindexSemantic } from "./core";
 import { documentText, hasWords } from "./documents";
-import { kindOf, MEDIA_KINDS, type MediaKind, typeOf, WEB_IMAGE } from "./file-types";
+import { kindOf, MEDIA_KINDS, type MediaKind, typeOf } from "./file-types";
 import { same, sign } from "./reader/auth";
 import { embeds, injected, now, parts, terms, untrusted } from "./text";
 
@@ -80,21 +80,10 @@ const titleFrom = (name: string): string =>
 		.replace(/\s+/g, " ")
 		.trim() || name;
 
-const indexAbout = (env: Env, row: MediaRow): Promise<void> =>
-	indexText(
-		env,
-		"media",
-		row.id,
-		"about",
-		row.title,
-		[row.title, row.name, row.description, row.collection, tagsOf(row).join(", ")].filter(Boolean).join("\n"),
-	);
-
-async function index(env: Env, ctx: ExecutionContext | undefined, row: MediaRow, text: string): Promise<void> {
-	await indexAbout(env, row);
-	if (text) for (const [i, part] of parts(text).entries()) await indexText(env, "media", row.id, `text:${i}`, row.title, part);
-	indexSemantic(env, ctx, `media-${row.id}.md`, semanticMedia(row, text));
-}
+const aboutEntry = (env: Env, row: MediaRow): D1PreparedStatement[] =>
+	indexing(env, "media", row.id, "about", row.title, [row.title, row.name, row.description, row.collection, tagsOf(row).join(", ")].filter(Boolean).join("\n"));
+const textEntries = (env: Env, row: MediaRow, text: string): D1PreparedStatement[] =>
+	text ? parts(text).flatMap((part, i) => indexing(env, "media", row.id, `text:${i}`, row.title, part)) : [];
 
 export const semanticMedia = (row: MediaRow, text: string): string =>
 	`# ${row.title}\n\nMedia ${row.id} (${row.kind}, ${row.name}). ${[row.collection, ...tagsOf(row)].filter(Boolean).join(", ")}\n\n${row.description}\n\n${text}`;
@@ -112,31 +101,57 @@ export async function keepMedia(
 	about: About,
 	ctx?: ExecutionContext,
 ): Promise<{ row: MediaRow; held: boolean; said: string }> {
-	need(lane, "researcher", "owner");
-	const said = await Promise.resolve()
-		.then(() => checked(lane, about))
-		.catch(async (error) => {
-			// Refused before it was filed, so nothing will ever point at the bytes. Once filed they stay, whatever goes wrong.
-			await env.BLOBS.delete(sent.blob_key);
-			throw error;
-		});
 	const already = async () => env.DB.prepare("SELECT * FROM media WHERE sha256 = ?").bind(sent.sha256).first<MediaRow>();
-	const held = async (row: MediaRow) => {
-		await env.BLOBS.delete(sent.blob_key);
-		return { row, held: true, said: `${row.id} is this same file, already held as "${row.title}"` };
-	};
-	const before = await already();
-	if (before) return held(before);
+	let row: MediaRow;
+	let held = false;
+	try {
+		need(lane, "researcher", "owner");
+		const said = checked(lane, about);
+		const before = await already();
+		held = before !== null;
+		row = before ?? (await describe(env, lane, sent, said));
+		if (!before) {
+			// The item and its entry in the index are filed together or not at all.
+			const columns = Object.keys(row);
+			await env.DB.batch([
+				env.DB.prepare(`INSERT INTO media (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).bind(...Object.values(row)),
+				...aboutEntry(env, row),
+				eventOf(env, lane, "media", row.id, { name: row.name, kind: row.kind }),
+			]).catch(async (error) => {
+				// Two copies of one file sent together: the other arrived first.
+				const other = await already();
+				if (!other) throw error;
+				held = other.blob_key !== sent.blob_key;
+				row = other;
+			});
+		}
+	} catch (error) {
+		// A database that failed may have filed the item all the same. The bytes go only when it is known that it did not.
+		const filed = await env.DB.prepare("SELECT 1 FROM media WHERE blob_key = ?")
+			.bind(sent.blob_key)
+			.first()
+			.catch(() => true);
+		if (!filed) await env.BLOBS.delete(sent.blob_key);
+		throw error;
+	}
+	if (held) await env.BLOBS.delete(sent.blob_key);
+	// Read once the item is filed, so that a document too much for the Worker is kept even if reading it fails.
+	const { text, problem } = await finishMedia(env, row, ctx);
+	if (held) return { row, held, said: `${row.id} is this same file, already held as "${row.title}"` };
+	const read = text ? `; ${text.length} characters of text can be searched` : "";
+	return { row, held, said: `${row.id} kept: "${row.title}" (${row.kind})${read}${problem ? `; ${problem}` : ""}` };
+}
 
+/** What is known of a file that has just arrived. */
+async function describe(env: Env, lane: Lane, sent: Sent, said: ReturnType<typeof checked>): Promise<MediaRow> {
 	const type = typeOf(sent.name, sent.type);
 	const kind = kindOf(type);
-	const bytes = async () => (await env.BLOBS.get(sent.blob_key))!;
 	let shape: { width: number; height: number } | null = null;
 	if (kind === "image" && env.IMAGES) {
-		const info = await env.IMAGES.info((await bytes()).body).catch(() => null);
+		const info = await env.IMAGES.info((await env.BLOBS.get(sent.blob_key))!.body).catch(() => null);
 		if (info && "width" in info) shape = { width: info.width, height: info.height };
 	}
-	const row: MediaRow = {
+	return {
 		id: await nextId(env, "M"),
 		name: sent.name,
 		title: said.title ?? titleFrom(sent.name),
@@ -155,33 +170,33 @@ export async function keepMedia(
 		scope: lane.scope,
 		added: now(),
 	};
-	const columns = Object.keys(row);
-	const filed = await env.DB.prepare(`INSERT INTO media (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")}) ON CONFLICT (sha256) DO NOTHING`)
-		.bind(...Object.values(row))
-		.run();
-	// Two copies of one file sent together: the other arrived first.
-	if (!filed.meta.changes) return held((await already())!);
-	// Filed and findable before its text is read, so that a document too much for the Worker is kept even if reading it fails.
-	await indexAbout(env, row);
+}
 
-	let text = "";
-	let problem = "";
-	if (hasWords(type)) {
-		if (sent.size > READABLE_BYTES) problem = "it is too large for the library to read, so search finds it by its title and description";
-		else {
-			try {
-				text = await documentText(await (await bytes()).arrayBuffer(), type);
-				if (!text) problem = "it holds no text, probably because it is a scan, so describe what is in it";
-			} catch (error) {
-				problem = `its text could not be read (${error instanceof Error ? error.message : "unknown fault"})`;
-			}
-		}
+/** Does what is still to be done for a filed item so that every search finds it. Adding one can be cut short at any point, and is taken up here when its file is sent again. */
+export async function finishMedia(env: Env, row: MediaRow, ctx?: ExecutionContext): Promise<{ text: string; problem: string }> {
+	const entries = await env.DB.prepare("SELECT part FROM search_rows WHERE ref = ?").bind(row.id).all<{ part: string }>();
+	const indexed = new Set(entries.results.map((entry) => entry.part));
+	if (!indexed.has("about")) await env.DB.batch(aboutEntry(env, row));
+	if (indexed.has("text:0")) return { text: "", problem: "" };
+	const { text, problem } = hasWords(row.type) ? await wordsOf(env, row) : { text: "", problem: "" };
+	if (text) {
+		const kept = parts(text).map((part, i) => env.DB.prepare("INSERT OR REPLACE INTO media_text (id, part, text) VALUES (?, ?, ?)").bind(row.id, i, part));
+		await env.DB.batch([...kept, ...textEntries(env, row, text)]);
 	}
-	if (text) await env.DB.batch(parts(text).map((part, i) => env.DB.prepare("INSERT INTO media_text (id, part, text) VALUES (?, ?, ?)").bind(row.id, i, part)));
-	await index(env, ctx, row, text);
-	await logEvent(env, lane, "media", row.id, { name: row.name, kind });
-	const read = text ? `; ${text.length} characters of text can be searched` : "";
-	return { row, held: false, said: `${row.id} kept: "${row.title}" (${kind})${read}${problem ? `; ${problem}` : ""}` };
+	indexSemantic(env, ctx, `media-${row.id}.md`, semanticMedia(row, text));
+	return { text, problem };
+}
+
+async function wordsOf(env: Env, row: MediaRow): Promise<{ text: string; problem: string }> {
+	if (row.size > READABLE_BYTES) return { text: "", problem: "it is too large for the library to read, so search finds it by its title and description" };
+	const object = await env.BLOBS.get(row.blob_key);
+	if (!object) return { text: "", problem: "its file is missing from storage" };
+	try {
+		const text = await documentText(await object.arrayBuffer(), row.type);
+		return { text, problem: text ? "" : "it holds no text, probably because it is a scan, so describe what is in it" };
+	} catch (error) {
+		return { text: "", problem: `its text could not be read (${error instanceof Error ? error.message : "unknown fault"})` };
+	}
 }
 
 export async function updateMedia(env: Env, lane: Lane, id: string, about: About, ctx?: ExecutionContext): Promise<string> {
@@ -198,11 +213,22 @@ export async function updateMedia(env: Env, lane: Lane, id: string, about: About
 		collection: said.collection ?? row.collection,
 		tags: said.tags ?? row.tags,
 	};
-	await env.DB.prepare("UPDATE media SET title = ?, description = ?, described_by = ?, collection = ?, tags = ? WHERE id = ?")
-		.bind(next.title, next.description, next.described_by, next.collection, next.tags, id)
-		.run();
-	await index(env, ctx, next, await mediaText(env, id));
-	await logEvent(env, lane, "describe-media", id, { was: { title: row.title, description: row.description, collection: row.collection, tags: tagsOf(row) } });
+	const text = await mediaText(env, id);
+	await env.DB.batch([
+		env.DB.prepare("UPDATE media SET title = ?, description = ?, described_by = ?, collection = ?, tags = ? WHERE id = ?").bind(
+			next.title,
+			next.description,
+			next.described_by,
+			next.collection,
+			next.tags,
+			id,
+		),
+		...aboutEntry(env, next),
+		// Each part of a document is found by its title as well.
+		...(next.title === row.title ? [] : textEntries(env, next, text)),
+		eventOf(env, lane, "describe-media", id, { was: { title: row.title, description: row.description, collection: row.collection, tags: tagsOf(row) } }),
+	]);
+	indexSemantic(env, ctx, `media-${id}.md`, semanticMedia(next, text));
 	return `${id} updated: "${next.title}"`;
 }
 
@@ -273,7 +299,7 @@ export async function deleteMedia(env: Env, lane: Lane, id: string): Promise<str
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM attachments WHERE media = ?").bind(id),
 		env.DB.prepare("DELETE FROM media_text WHERE id = ?").bind(id),
-		env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(id),
+		...unindexing(env, [id]),
 		env.DB.prepare("DELETE FROM media WHERE id = ?").bind(id),
 	]);
 	const left = await unindexSemantic(env, [`media-${id}.md`]);
@@ -439,53 +465,4 @@ export async function readMedia(env: Env, lane: Lane, id: string, offset = 0): P
 		lines.push("", await untrusted(id, page));
 	}
 	return lines.join("\n");
-}
-
-// --- pictures at the size they are looked at
-
-const SIZES = { small: 480, large: 1600 } as const;
-export type PictureSize = keyof typeof SIZES;
-/** Types a browser draws, for when no smaller copy can be made. */
-const DRAWN = new Set([...WEB_IMAGE, "image/svg+xml", "image/avif", "image/bmp"]);
-
-/** A picture at most this wide and high. Null when it is of a type that neither the browser nor the library can show. */
-export async function picture(env: Env, row: MediaRow, size: PictureSize): Promise<{ body: ReadableStream | ArrayBuffer; type: string } | null> {
-	if (row.kind !== "image") return null;
-	const original = async () => {
-		const object = DRAWN.has(row.type) ? await env.BLOBS.get(row.blob_key) : null;
-		return object && { body: object.body, type: row.type };
-	};
-	const edge = SIZES[size];
-	// A drawing keeps its sharpness and an animation its movement; a picture already small gains nothing.
-	const small = row.width !== null && row.width <= edge && (row.height ?? 0) <= edge && row.size < 400_000 && WEB_IMAGE.has(row.type);
-	if (row.type === "image/svg+xml" || row.type === "image/gif" || small) return original();
-	const key = `${row.blob_key}.${size}`;
-	const made = await env.BLOBS.get(key);
-	if (made) return { body: made.body, type: "image/webp" };
-	if (!env.IMAGES) return original();
-	try {
-		const object = await env.BLOBS.get(row.blob_key);
-		if (!object) return null;
-		const result = await env.IMAGES.input(object.body)
-			.transform({ width: edge, height: edge, fit: "scale-down" })
-			.output({ format: "image/webp", quality: size === "small" ? 78 : 85 });
-		const bytes = await result.response().arrayBuffer();
-		await env.BLOBS.put(key, bytes, { httpMetadata: { contentType: "image/webp" } });
-		return { body: bytes, type: "image/webp" };
-	} catch (error) {
-		console.error("picture", row.id, size, error);
-		return original();
-	}
-}
-
-/** The picture as an agent is shown it, or null when it has none a model can open. */
-export async function pictureFor(env: Env, id: string): Promise<{ data: string; mimeType: string } | null> {
-	const row = await getMedia(env, id);
-	const found = row && (await picture(env, row, "large"));
-	if (!found || !WEB_IMAGE.has(found.type)) return null;
-	const bytes = new Uint8Array(await new Response(found.body).arrayBuffer());
-	if (bytes.length > 4_000_000) return null;
-	let binary = "";
-	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	return { data: btoa(binary), mimeType: found.type };
 }

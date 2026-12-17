@@ -67,10 +67,17 @@ export async function nextId(env: Env, prefix: string): Promise<string> {
 	return `${prefix}${String(row.value).padStart(4, "0")}`;
 }
 
+export const eventOf = (env: Env, lane: Lane | string, action: string, ref: string, detail: unknown = {}): D1PreparedStatement =>
+	env.DB.prepare("INSERT INTO events (at, lane, action, ref, detail) VALUES (?, ?, ?, ?, ?)").bind(
+		now(),
+		typeof lane === "string" ? lane : lane.name,
+		action,
+		ref,
+		JSON.stringify(detail),
+	);
+
 export async function logEvent(env: Env, lane: Lane | string, action: string, ref: string, detail: unknown = {}): Promise<void> {
-	await env.DB.prepare("INSERT INTO events (at, lane, action, ref, detail) VALUES (?, ?, ?, ?, ?)")
-		.bind(now(), typeof lane === "string" ? lane : lane.name, action, ref, JSON.stringify(detail))
-		.run();
+	await eventOf(env, lane, action, ref, detail).run();
 }
 
 export async function laneForKey(env: Env, key: string): Promise<Lane | null> {
@@ -100,15 +107,32 @@ export async function peekLane(env: Env, key: string): Promise<Lane | null> {
 
 // --- full-text index
 
+/** An entry is found through search_rows, because the index can only be asked for words or for a row. */
+export function indexing(env: Env, kind: string, ref: string, part: string, title: string, body: string): D1PreparedStatement[] {
+	return [
+		env.DB.prepare("DELETE FROM search_idx WHERE rowid = (SELECT row FROM search_rows WHERE ref = ? AND part = ?)").bind(ref, part),
+		env.DB.prepare("INSERT OR IGNORE INTO search_rows (ref, part) VALUES (?, ?)").bind(ref, part),
+		env.DB.prepare(
+			"INSERT INTO search_idx (rowid, kind, ref, part, title, body) SELECT row, ?, ref, part, ?, ? FROM search_rows WHERE ref = ? AND part = ?",
+		).bind(kind, title, body.slice(0, 400_000), ref, part),
+	];
+}
+
+/** Takes every entry of these records out of the index. */
+export function unindexing(env: Env, refs: string[]): D1PreparedStatement[] {
+	const list = JSON.stringify(refs);
+	return [
+		env.DB.prepare("DELETE FROM search_idx WHERE rowid IN (SELECT row FROM search_rows WHERE ref IN (SELECT value FROM json_each(?)))").bind(list),
+		env.DB.prepare("DELETE FROM search_rows WHERE ref IN (SELECT value FROM json_each(?))").bind(list),
+	];
+}
+
 export async function indexText(env: Env, kind: string, ref: string, part: string, title: string, body: string): Promise<void> {
-	await env.DB.prepare("DELETE FROM search_idx WHERE ref = ? AND part = ?").bind(ref, part).run();
-	await env.DB.prepare("INSERT INTO search_idx (kind, ref, part, title, body) VALUES (?, ?, ?, ?, ?)")
-		.bind(kind, ref, part, title, body.slice(0, 400_000))
-		.run();
+	await env.DB.batch(indexing(env, kind, ref, part, title, body));
 }
 
 export async function unindex(env: Env, ref: string): Promise<void> {
-	await env.DB.prepare("DELETE FROM search_idx WHERE ref = ?").bind(ref).run();
+	await env.DB.batch(unindexing(env, [ref]));
 }
 
 /** Semantic index, best effort: the catalogue is the record, this is a rebuildable view of it. */

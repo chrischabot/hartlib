@@ -49,6 +49,8 @@ The owner's own pictures, documents, slides, workbooks and recordings, kept besi
 
 The library reads the text of PDF, Word, PowerPoint, Excel, Markdown, HTML and plain files of up to 20 MB, so that search finds them by it. It reads no text out of a scan or a picture, and shows a date in a workbook as Excel's number for the day. Smaller copies of a picture are made by Cloudflare Images when first asked for and then kept in R2, so each picture uses at most two of the account's monthly transformations; past the allowance, the original is shown.
 
+Files may be sent many at a time. A library that cannot keep up answers 503 and says to send the file again, which the reading room, the script and the `curl` line an agent is given all do by themselves. Sending a file again never doubles it, and completes whatever a fault left undone. `node scripts/reindex.mjs --kinds media` does the same for every item at once.
+
 A file is always served so that it cannot run: markup as plain text, a drawing inside a sandbox, and a type the browser has no safe viewer for as a download.
 
 ## Where things live
@@ -76,6 +78,8 @@ pnpm ready                              # every check, as CI runs them: before a
 pnpm run deploy
 pnpm check:live && pnpm check:library   # after a deploy; both only read
 ```
+
+`wrangler.jsonc` holds placeholders for the ids and the address of your own deployment. Copy it to `wrangler.private.jsonc`, which Git ignores, put yours there, and deploy with that: `pnpm run deploy --config wrangler.private.jsonc`. Apply new migrations first, with the same `--config`, and deploy straight after.
 
 `pnpm dev` runs from `wrangler.local.json`, written each time from `wrangler.jsonc` without the AI Search binding. Wrangler has no local form of that index, so with the binding a local run would write its test records into the deployed library's. Local search is therefore by words only.
 

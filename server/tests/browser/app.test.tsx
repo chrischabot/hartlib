@@ -207,6 +207,21 @@ test("files dropped on a chapter are attached to it, folders and all, and hidden
 	expect(page()).toContain("2 added");
 });
 
+test("a file is sent again while the library is busy", async () => {
+	const answer = globalThis.fetch;
+	let turns = 0;
+	vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
+		path.startsWith("/media?") && ++turns < 3 ? new Response("The library is busy.", { status: 503 }) : answer(path, init),
+	);
+	const drop = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), {
+		dataTransfer: { types: ["Files"], items: [{ kind: "file", getAsFile: () => new File(["x"], "late.png") }] },
+	});
+	act(() => void document.body.dispatchEvent(drop));
+	await act(() => vi.advanceTimersByTimeAsync(7000));
+	expect(turns).toBe(3);
+	expect(page()).toContain("1 added");
+});
+
 test("the media list opens an item, and narrowing keeps an address", async () => {
 	await click(link("Media"));
 	expect(location.pathname).toBe("/media");

@@ -46,15 +46,22 @@ if (values["dry-run"]) {
 
 const key = JSON.parse(readFileSync(values["keys-file"], "utf8"))[values.lane];
 const counts = { added: 0, held: 0, failed: 0 };
+/** Sends a file, and again after a fault of the library's or the network's: the library never doubles one. */
+async function put(address, path) {
+	for (let attempt = 1; ; attempt++) {
+		const answer = await fetch(address, { method: "PUT", headers: { Authorization: `Bearer ${key}` }, body: await openAsBlob(path) }).catch((error) => error);
+		const arrived = answer instanceof Response;
+		if (arrived && (answer.status < 500 || attempt === 6)) return answer;
+		if (attempt === 6) throw answer;
+		await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+	}
+}
+
 async function send({ path, tags }) {
 	const about = { name: basename(path), collection: values.collection, tags: [...common, ...tags].join(","), book: values.book, chapter: values.chapter };
 	const query = new URLSearchParams(Object.entries(about).filter(([, value]) => value));
 	try {
-		const response = await fetch(`${values.origin}/media?${query}`, {
-			method: "PUT",
-			headers: { Authorization: `Bearer ${key}` },
-			body: await openAsBlob(path),
-		});
+		const response = await put(`${values.origin}/media?${query}`, path);
 		if (!response.ok) throw new Error((await response.text()).trim());
 		const { said, held } = await response.json();
 		counts[held ? "held" : "added"]++;
