@@ -45,6 +45,10 @@ export interface Sent {
 
 /** Reading a document takes several times its size in memory, and the Worker has 128 MB. */
 const READABLE_BYTES = 20_000_000;
+/** What is kept and indexed of one document's text. A data file of many megabytes would cost the index more than all the books. */
+const TEXT_LIMIT = 2_000_000;
+/** As much as one entry of the index holds. */
+const PART = 400_000;
 const PAGE = 60_000;
 const LINK_MS = 3600_000;
 
@@ -83,7 +87,7 @@ const titleFrom = (name: string): string =>
 const aboutEntry = (env: Env, row: MediaRow): D1PreparedStatement[] =>
 	indexing(env, "media", row.id, "about", row.title, [row.title, row.name, row.description, row.collection, tagsOf(row).join(", ")].filter(Boolean).join("\n"));
 const textEntries = (env: Env, row: MediaRow, text: string): D1PreparedStatement[] =>
-	text ? parts(text).flatMap((part, i) => indexing(env, "media", row.id, `text:${i}`, row.title, part)) : [];
+	text ? parts(text, PART).flatMap((part, i) => indexing(env, "media", row.id, `text:${i}`, row.title, part)) : [];
 
 export const semanticMedia = (row: MediaRow, text: string): string =>
 	`# ${row.title}\n\nMedia ${row.id} (${row.kind}, ${row.name}). ${[row.collection, ...tagsOf(row)].filter(Boolean).join(", ")}\n\n${row.description}\n\n${text}`;
@@ -180,8 +184,13 @@ export async function finishMedia(env: Env, row: MediaRow, ctx?: ExecutionContex
 	if (indexed.has("text:0")) return { text: "", problem: "" };
 	const { text, problem } = hasWords(row.type) ? await wordsOf(env, row) : { text: "", problem: "" };
 	if (text) {
-		const kept = parts(text).map((part, i) => env.DB.prepare("INSERT OR REPLACE INTO media_text (id, part, text) VALUES (?, ?, ?)").bind(row.id, i, part));
-		await env.DB.batch([...kept, ...textEntries(env, row, text)]);
+		// Part by part, so that no request to the database is too large, and the first part last: having it means having them all.
+		for (const [i, part] of [...parts(text, PART).entries()].reverse()) {
+			await env.DB.batch([
+				env.DB.prepare("INSERT OR REPLACE INTO media_text (id, part, text) VALUES (?, ?, ?)").bind(row.id, i, part),
+				...indexing(env, "media", row.id, `text:${i}`, row.title, part),
+			]);
+		}
 	}
 	indexSemantic(env, ctx, `media-${row.id}.md`, semanticMedia(row, text));
 	return { text, problem };
@@ -193,6 +202,7 @@ async function wordsOf(env: Env, row: MediaRow): Promise<{ text: string; problem
 	if (!object) return { text: "", problem: "its file is missing from storage" };
 	try {
 		const text = await documentText(await object.arrayBuffer(), row.type);
+		if (text.length > TEXT_LIMIT) return { text: text.slice(0, TEXT_LIMIT), problem: `the rest of its ${text.length} characters is in the file only` };
 		return { text, problem: text ? "" : "it holds no text, probably because it is a scan, so describe what is in it" };
 	} catch (error) {
 		return { text: "", problem: `its text could not be read (${error instanceof Error ? error.message : "unknown fault"})` };

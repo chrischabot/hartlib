@@ -108,6 +108,22 @@ describe("adding a file", () => {
 		expect(await blobs()).toEqual(before);
 	});
 
+	test("a data file of many megabytes is kept whole and searched as far as is reasonable", async () => {
+		const rows = Array.from({ length: 90_000 }, (_, i) => `row ${i}\tvalue ${i * 7}\tnothing here`).join("\n");
+		const said = await it.media("fields.tsv", `gannet\n${rows}\n${"cormorant ".repeat(3)}`);
+		expect(said).toMatch(/2000000 characters of text can be searched; the rest of its \d+ characters is in the file only/);
+		expect(await found("gannet")).toEqual([id(said)]);
+		expect(await found("row 40000")).toContain(id(said));
+		expect(await found("cormorant")).toEqual([]);
+	});
+
+	test("an entry written by the version before this one does not stop the next", async () => {
+		await it.media("before.png", fresh());
+		await it.env.DB.prepare("INSERT INTO search_idx (kind, ref, part, title, body) VALUES ('note', 'X0', 'text', 'Old', 'Old')").run();
+		expect(await it.media("after.png", fresh())).toContain("kept");
+		await it.env.DB.prepare("DELETE FROM search_idx WHERE ref = 'X0'").run();
+	});
+
 	test("an entry is replaced and removed without reading the rest of the index", async () => {
 		const full = Array.from({ length: 600 }, (_, i) => indexing(it.env, "note", `X${i}`, "text", "Filler", `Filler ${i}`));
 		await it.env.DB.batch(full.flat());

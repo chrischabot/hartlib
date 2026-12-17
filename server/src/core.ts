@@ -111,7 +111,10 @@ export async function peekLane(env: Env, key: string): Promise<Lane | null> {
 export function indexing(env: Env, kind: string, ref: string, part: string, title: string, body: string): D1PreparedStatement[] {
 	return [
 		env.DB.prepare("DELETE FROM search_idx WHERE rowid = (SELECT row FROM search_rows WHERE ref = ? AND part = ?)").bind(ref, part),
-		env.DB.prepare("INSERT OR IGNORE INTO search_rows (ref, part) VALUES (?, ?)").bind(ref, part),
+		// The next row is taken from both tables: while a new version of the Worker is rolled out, the old one still writes to the index alone.
+		env.DB.prepare(
+			"INSERT OR IGNORE INTO search_rows (row, ref, part) SELECT MAX(COALESCE((SELECT MAX(row) FROM search_rows), 0), COALESCE((SELECT MAX(rowid) FROM search_idx), 0)) + 1, ?, ?",
+		).bind(ref, part),
 		env.DB.prepare(
 			"INSERT INTO search_idx (rowid, kind, ref, part, title, body) SELECT row, ?, ref, part, ?, ? FROM search_rows WHERE ref = ? AND part = ?",
 		).bind(kind, title, body.slice(0, 400_000), ref, part),
