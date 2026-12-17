@@ -1,0 +1,7 @@
+node_modules
+.wrangler
+.dev.vars
+.dev.keys.json
+src/handbook.gen.ts
+wrangler.local.json
+wrangler.private.jsonc

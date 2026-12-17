@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hartlib",
+  "version": "0.1.0",
+  "description": "Hartlib research library: the handbook skills, the MCP connection, commands for the common requests, a researcher and a reviewer agent, and a session-start reminder.",
+  "author": { "name": "Chris Chabot" },
+  "keywords": ["research", "library", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Hartlib",
+        "shortDescription": "Research with your own tools and file it in the library",
+        "longDescription": "Connects Codex to the Hartlib research library and installs the handbook skills that teach it to research, file, write and review there.",
+        "developerName": "Chris Chabot",
+        "category": "Research",
+        "capabilities": ["Read", "Write"],
+        "defaultPrompt": [
+          "Use $hartlib-research to research this question and file it in the library: ",
+          "Use $hartlib-reviewing to take the review request addressed to me in the Hartlib library."
+        ]
+      }
+    }
+  }
+}

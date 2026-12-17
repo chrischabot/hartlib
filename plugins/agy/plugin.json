@@ -1,0 +1,22 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "hartlib",
+  "displayName": "Hartlib",
+  "version": "0.1.0",
+  "description": "Hartlib research library: the handbook skills, the MCP connection, commands for the common requests, a researcher and a reviewer agent, and a session-start reminder.",
+  "author": {
+    "name": "Chris Chabot"
+  },
+  "license": "MIT",
+  "keywords": [
+    "research",
+    "library",
+    "mcp"
+  ],
+  "suggestedPrompts": [
+    "Call brief and tell me what is waiting for this lane in the Hartlib library",
+    "/hartlib-research How do personal agents handle email triage?",
+    "/hartlib-reviewing Take the review request addressed to me"
+  ],
+  "logo": "assets/logo.svg"
+}

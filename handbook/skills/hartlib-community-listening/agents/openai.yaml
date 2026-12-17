@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Community listening"
+  short_description: "What users say on forums and social media, and sweeps"
+  default_prompt: "Use $hartlib-community-listening for this work in the Hartlib library."

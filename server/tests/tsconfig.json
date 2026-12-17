@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["@cloudflare/workers-types", "node"],
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [".", "../vitest.config.ts"]
+}

@@ -1,0 +1,7 @@
+it shows you the action, the destination, and the content, including every recipient.
+
+Before launch, we also contacted several large websites and gave them the option to prevent Claude Duet from visiting their sites, and some chose to.
+
+The routines that run while you are away have the same safeguards.
+
+It passes the encrypted password unopened to the browser, which types it into the site.

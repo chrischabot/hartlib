@@ -1,0 +1,9 @@
+Parcelbot help centre: Returns
+
+Parcelbot is a fictional product used only to test the Hartlib handbook. Nothing here describes a real company.
+
+How returns work. When you ask Parcelbot to return an item, it finds the order in your mail and reads the merchant's return policy. Parcelbot asks for your approval before it submits a return to the merchant. Once the merchant sends a label, Parcelbot forwards it to you and offers to book a courier.
+
+Courier booking. Parcelbot can book collections with two carriers. It does not book a collection until you have confirmed the address and the day.
+
+Plans. Parcelbot Personal costs 12 dollars a month. Prices last updated 1 September 2026.

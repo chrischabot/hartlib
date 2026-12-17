@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Long inquiry"
+  short_description: "Work a question over days through the inquiry's notebook"
+  default_prompt: "Use $hartlib-long-inquiry for this work in the Hartlib library."

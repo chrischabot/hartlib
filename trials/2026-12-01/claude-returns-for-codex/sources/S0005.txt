@@ -1,0 +1,7 @@
+Everyone gets their own cloud computer, and only their Bots can use it.
+
+Bots work inside the sessions you sign in to.
+
+You choose which actions need a yes, like sending, spending, deleting, and publishing.
+
+Show your Bot a workflow once. It remembers the steps and does them on its own after that.

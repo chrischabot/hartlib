@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "hartlib": {
+      "type": "http",
+      "url": "https://hartlib.example.com/mcp",
+      "headersHelper": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hartlib-headers.mjs\" --lane {{LANE}}"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+return eligibility, which incorporates Shopify's Return rules for merchants with this feature enabled.
+
+it submits a request that the merchant can approve or reject.
+
+query to calculate financial outcome of a return based on the line items requested for return.

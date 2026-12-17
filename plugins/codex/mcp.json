@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "hartlib": {
+      "type": "streamable-http",
+      "url": "https://hartlib.example.com/mcp",
+      "extensions": { "com.openai": { "auth": { "type": "oauth" } } }
+    }
+  }
+}

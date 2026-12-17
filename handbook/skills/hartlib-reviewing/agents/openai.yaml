@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Reviewing"
+  short_description: "Check and challenge work you did not write"
+  default_prompt: "Use $hartlib-reviewing for this work in the Hartlib library."

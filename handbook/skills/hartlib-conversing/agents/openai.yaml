@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Conversing"
+  short_description: "Talk a subject through and commission research"
+  default_prompt: "Use $hartlib-conversing for this work in the Hartlib library."

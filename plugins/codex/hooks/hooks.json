@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/hartlib-hook.mjs\" --harness codex --lane {{LANE}}",
+            "statusMessage": "Checking the Hartlib library",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

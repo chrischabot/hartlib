@@ -1,0 +1,3 @@
+including getting rates, creating shipments, buying labels, scheduling pickups, and tracking deliveries
+
+Installing the skill only teaches OpenClaw how to use Easyship's tools

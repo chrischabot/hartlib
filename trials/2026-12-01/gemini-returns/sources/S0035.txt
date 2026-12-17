@@ -1,0 +1,1 @@
+Auto Review takes into account what you asked for in your own messages. Text from somewhere else, such as an email or a web page, doesn't count as your request.

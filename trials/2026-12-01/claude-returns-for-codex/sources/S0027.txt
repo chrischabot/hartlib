@@ -1,0 +1,1 @@
+Your dot comes with strong defaults for which actions need your approval each time, which you can approve in advance, and which it can take without asking.

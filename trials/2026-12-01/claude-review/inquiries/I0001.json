@@ -1,0 +1,15 @@
+{
+  "id": "I0001",
+  "objective": "Establish how Parcelbot handles a return and its courier collection, end to end.",
+  "decision": "Whether the owner's agent should ask for approval once or at each step of a return.",
+  "seeds": [
+    "https://parcelbot.example/help/returns - the vendor's own account"
+  ],
+  "stop": "When the capability study's steps are all filled or stated as unknown.",
+  "state": "open",
+  "opened_by": "owner",
+  "opened": "2026-11-20",
+  "sittings": 2,
+  "budget": 40,
+  "notebook": "## Objective\n\nEstablish how Parcelbot handles a return and its courier collection, end to end.\n\n## Current state\n\nAs of 2026-11-22 the library holds the vendor's help page, an archived copy of its returns skill, and one forum thread. The dossier covers approval and price. Courier booking is not established.\n\n## Ranked leads\n\n1. The archived returns skill (S0002) - states the steps and the approval rule; provenance unconfirmed (from seed)\n2. The forum thread (S0003) - two first-hand accounts of a failed return (from S0001's search)\n\n## Deprioritized\n\n## Open questions\n\nDoes Parcelbot book the courier itself, or only offer to? The help page and fact F0004 appear to disagree.\n\n## Sweep list\n\nforum.example, query \"parcelbot return\" - last swept 2026-11-22, due weekly\n\n## Next actions\n\n1. Review the proposed facts F0003 and F0004.\n2. Read the returns skill as a specimen and file what it shows about the steps.\n\n## Backlog\n"
+}

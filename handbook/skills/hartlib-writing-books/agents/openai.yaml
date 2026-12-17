@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Writing books"
+  short_description: "Write and revise books, each one complete volume on its topic"
+  default_prompt: "Use $hartlib-writing-books for this work in the Hartlib library."

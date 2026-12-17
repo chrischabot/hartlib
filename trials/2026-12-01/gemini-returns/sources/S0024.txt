@@ -1,0 +1,1 @@
+Before submitting or sending externally, give a short approval summary: what was filled, who will receive it, any guesses or inferred context you could not verify, and anything missing or requiring the user's decision.

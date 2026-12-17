@@ -1,0 +1,24 @@
+[
+  {
+    "id": "hartlib-requests",
+    "name": "Hartlib: take requests",
+    "cron": "0 * * * *",
+    "when": "hourly",
+    "prompt": "Call the `brief` tool of the hartlib MCP server. If a request is addressed to this lane, accept the first one and do it, following the skill `hartlib-working-with-others`, and `hartlib-reviewing` if it is a review. If nothing is addressed to this lane, stop without doing anything else."
+  },
+  {
+    "id": "hartlib-sweeps",
+    "name": "Hartlib: sweeps",
+    "cron": "0 7 * * *",
+    "when": "daily at 07:00",
+    "from": "sweep",
+    "argument": "(each one that `brief` lists with sweeps due, in turn)"
+  },
+  {
+    "id": "hartlib-keeping",
+    "name": "Hartlib: keeping",
+    "cron": "0 6 * * 0",
+    "when": "Sundays at 06:00",
+    "from": "keep"
+  }
+]

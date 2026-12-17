@@ -1,0 +1,7 @@
+like paying or sending money, deleting an order, or creating an account
+
+it shows you the action, the destination, and the content, including every recipient
+
+Needs consent to share: Claude Duet will share other private information, such as health or finances, only if you've explicitly approved it.
+
+Approval fatigue is a serious issue, because too many requests teach people to tap through them

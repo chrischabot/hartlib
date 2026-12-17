@@ -1,0 +1,1 @@
+To generate a return label, swap address_from and address_to so the original recipient becomes the sender and the original sender becomes the recipient.

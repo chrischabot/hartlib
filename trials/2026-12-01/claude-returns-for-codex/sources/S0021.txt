@@ -1,0 +1,7 @@
+Today it is all or nothing: the company blocks the agent, or the agent signs in as the person and can do anything they can.
+
+A document at /.well-known/poppy.json identifies the organization and lists the APIs, website, and company agent it offers, and the access agents can ask for.
+
+The user signs in on the company's own page through standard OAuth and chooses what access to grant.
+
+asks about a return, and has the user sign in when Manzanita needs to see the order

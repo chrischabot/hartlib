@@ -1,0 +1,1 @@
+A completed charge has no Wallet refund button. Help the user follow the merchant's refund or cancellation process. After submission, the merchant decides whether the order can still be stopped.

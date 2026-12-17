@@ -1,0 +1,2 @@
+SESSION_SECRET=dev-secret-for-local-runs-only
+ORIGIN=http://localhost:8787

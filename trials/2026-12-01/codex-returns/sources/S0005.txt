@@ -1,0 +1,7 @@
+For example, use Gmail to find relevant email, Google Drive to work with documents, and GitHub to investigate code and prepare changes.
+
+When you need to inspect the browser or do a step yourself, open its computer and select Take over. Select Return control when you're ready for your dot to continue.
+
+Before an action affects your accounts or shares information, review determines whether your dot can proceed, needs your approval, or must hand a step over to you.
+
+Your dot can decide when to pause and wake up to continue work; you don't need a fixed schedule for every follow-up.

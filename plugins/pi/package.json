@@ -1,0 +1,11 @@
+{
+  "name": "hartlib-pi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hartlib research library: the handbook skills, the MCP connection, commands for the common requests, a researcher and a reviewer agent, and a session-start reminder.",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extensions/hartlib.ts"],
+    "prompts": ["./prompts/*.md"]
+  }
+}

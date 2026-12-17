@@ -1,0 +1,5 @@
+returns a pickup confirmation number and additionally location code is returned with Express pickup request for the scheduled pickup.
+
+You can also schedule pickup for a return shipment using this API.
+
+FedEx account number, which will be invoiced for the pickup.

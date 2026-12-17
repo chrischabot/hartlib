@@ -1,0 +1,27 @@
+// Rebuilds the semantic index from the catalogue. Safe to run again: an item with the same name is replaced.
+//   node scripts/reindex.mjs [--origin https://hartlib.example.com] [--kinds book,fact,source,media] [--after F0400]
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+const origin = flag("--origin", process.env.HARTLIB_ORIGIN ?? "https://hartlib.example.com");
+const key = JSON.parse(readFileSync(flag("--keys-file", join(homedir(), ".config", "hartlib", "keys.json")), "utf8")).owner;
+
+for (const kind of flag("--kinds", "book,fact,source,media").split(",")) {
+	let after = flag("--after", "");
+	let total = 0;
+	while (after !== null) {
+		const response = await fetch(`${origin}/admin/reindex?kind=${kind}&after=${after}&count=${kind === "source" || kind === "media" ? 8 : 20}`, {
+			method: "POST",
+			headers: { Authorization: `Bearer ${key}` },
+		});
+		if (!response.ok) throw new Error(`HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
+		const page = await response.json();
+		total += page.indexed;
+		if (page.error) console.log(`${kind}: ${page.error}`);
+		after = page.next;
+	}
+	console.log(`${kind}: ${total} indexed`);
+}

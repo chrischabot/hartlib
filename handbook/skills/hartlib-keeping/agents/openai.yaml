@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Keeping"
+  short_description: "Merge, supersede and retire facts; revise flagged chapters"
+  default_prompt: "Use $hartlib-keeping for this work in the Hartlib library."

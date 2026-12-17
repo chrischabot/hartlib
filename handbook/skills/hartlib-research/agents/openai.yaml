@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Research"
+  short_description: "Research a question with your own tools and file it in the library"
+  default_prompt: "Use $hartlib-research for this work in the Hartlib library."

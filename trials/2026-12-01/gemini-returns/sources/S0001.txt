@@ -1,0 +1,7 @@
+Claude Duet runs on your Claude account, so the memory, skills, and connectors you've set up in Claude are there from your first message. It works on its own computer in the cloud, so it can keep working after you close the app.
+
+Claude Duet is designed to show you what it's about to do and await your approval before sending a message, making a payment, signing a document, or deleting anything.
+
+You can't watch Claude Duet work in its browser or take over the browser.
+
+Order status, delivery, returns, or a product refund: Contact the store you bought from.

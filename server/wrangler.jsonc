@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Hartlib: the research library. One Worker serves the MCP endpoint, the owner's reading site,
+  // uploads and the import route. It holds no reasoning model.
+  "name": "hartlib",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // global_fetch_strictly_public: the library's own fetches never reach private or loopback addresses.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "hartlib.example.com", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "READ_DESK", "class_name": "ReadDesk" }] },
+  "migrations": [{ "tag": "reads-v1", "new_sqlite_classes": ["ReadDesk"] }],
+  "observability": { "enabled": true },
+  // The reading room's static files. Content-hashed scripts and fonts are served straight from the edge;
+  // every other address reaches the Worker first, which checks who is reading.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/*", "!/assets/*", "!/icons/*"] },
+  // Set ORIGIN to your deployed URL, and READERS to comma-separated "email:lane" pairs for Google sign-in.
+  "vars": { "ORIGIN": "https://hartlib.example.com", "READERS": "" },
+  // Secrets (wrangler secret put): SESSION_SECRET, for the reading room's cookie; GOOGLE_CLIENT_ID and
+  // GOOGLE_CLIENT_SECRET, for signing in to it with Google.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "hartlib", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "hartlib-sources" }],
+  // Smaller copies of pictures for lists, chapters and agents. Each is made once and then kept in the bucket.
+  "images": { "binding": "IMAGES" },
+  // Grants and tokens for clients that sign in with OAuth instead of sending a lane key.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" }],
+  // Search by meaning, beside the catalogue's own full-text index. Rebuildable from the catalogue (POST /admin/reindex).
+  "ai_search": [{ "binding": "SEARCH", "instance_name": "hartlib" }],
+  // Subscriptions: look for due feeds and watched pages.
+  "triggers": { "crons": ["17 */6 * * *"] }
+}

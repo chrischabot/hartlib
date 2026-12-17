@@ -1,0 +1,3 @@
+I have Gmail, Google Calendar, Google Drive, and others.
+
+A separate review agent checks proposed actions and can allow, block, or escalate to you.

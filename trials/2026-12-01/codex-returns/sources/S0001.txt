@@ -1,0 +1,3 @@
+Muse runs on Muse Secure VM, a dedicated secure computer with its own browser
+
+Muse checks with the person before sensitive actions like sending an email or making a purchase.

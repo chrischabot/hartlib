@@ -1,0 +1,1 @@
+These native guards do not cover browser automation, the separate CUA driver, or third-party automation on the same machine.

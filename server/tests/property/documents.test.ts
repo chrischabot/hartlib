@@ -1,0 +1,58 @@
+import { expect, test } from "vitest";
+import { documentText } from "../../src/documents";
+import { DOCX, kindOf, PDF, PPTX, typeOf, XLSX } from "../../src/file-types";
+import { pdf, slides, word, workbook, zip } from "../files";
+
+const read = (bytes: Uint8Array<ArrayBuffer>, type: string) => documentText(bytes.buffer, type);
+
+test("a PDF is read page by page, and one without words is empty", async () => {
+	expect(await read(pdf("The lamp is brass.", "The door is oak."), PDF)).toBe("[page 1]\nThe lamp is brass.\n\n[page 2]\nThe door is oak.");
+	expect(await read(pdf("", ""), PDF)).toBe("");
+});
+
+test("a Word file keeps its headings, lists and tables", async () => {
+	const p = (text: string, how = "") => `<w:p><w:pPr>${how}</w:pPr><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+	const cell = (text: string) => `<w:tc>${p(text)}</w:tc>`;
+	const file = word(
+		p("The bakery", '<w:pStyle w:val="Heading2"/>') +
+			'<w:p><w:r><w:t xml:space="preserve">Mara </w:t></w:r><w:r><w:t>opens at five &amp; sweeps.</w:t></w:r></w:p>' +
+			p("Flour", "<w:numPr/>") +
+			p("Salt", "<w:numPr/>") +
+			`<w:tbl><w:tr>${cell("Loaf")}${cell("Price")}</w:tr><w:tr>${cell("Rye")}${cell("2 | 3")}</w:tr></w:tbl>` +
+			"<w:p><w:r><w:t>Seen</w:t></w:r><mc:AlternateContent><mc:Fallback><w:t> twice</w:t></mc:Fallback></mc:AlternateContent></w:p>",
+	);
+	expect(await read(file, DOCX)).toBe(
+		"## The bakery\n\nMara opens at five & sweeps.\n\n- Flour\n- Salt\n\n| Loaf | Price |\n|---|---|\n| Rye | 2 / 3 |\n\nSeen",
+	);
+});
+
+test("slides come in the order they are shown, with their titles and what the speaker notes", async () => {
+	expect(await read(slides(), PPTX)).toBe(
+		"## Slide 1: Art direction\n\nSalt & rust\n\nLow sun\n\nNotes: Say why the sun is low.\n\n## Slide 2: Harbour\n\nFog at dawn",
+	);
+});
+
+test("a workbook's sheets are tables, with empty cells in their places", async () => {
+	expect(await read(workbook(), XLSX)).toBe("## Creatures\n\n| Name |  | Hit points |\n|---|---|---|\n| Reedmoth |  | 12 |");
+});
+
+test("a damaged file says so, and a file that unpacks without end is not followed", async () => {
+	await expect(read(slides().slice(0, 300), PPTX)).rejects.toThrow("not a complete Office file");
+	await expect(read(pdf("x").slice(0, 40), PDF)).rejects.toThrow();
+	await expect(read(zip({ "word/document.xml": " ".repeat(61_000_000) }), DOCX)).rejects.toThrow("unpacks to more");
+});
+
+test.each([
+	["mara.PNG", "application/octet-stream", "image/png", "image"],
+	["deck.pptx", "", PPTX, "presentation"],
+	["bible.md", null, "text/markdown", "document"],
+	["loot.csv", null, "text/csv", "spreadsheet"],
+	["scan.pdf", null, PDF, "document"],
+	["theme.mp3", null, "audio/mpeg", "audio"],
+	["reedmoth.glb", null, "model/gltf-binary", "other"],
+	["untitled", "image/webp; q=1", "image/webp", "image"],
+	["untitled", "<script>", "application/octet-stream", "other"],
+])("%s sent as %j is %s", (name, sent, type, kind) => {
+	expect(typeOf(name, sent)).toBe(type);
+	expect(kindOf(type)).toBe(kind);
+});

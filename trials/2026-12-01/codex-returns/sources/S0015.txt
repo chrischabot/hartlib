@@ -1,0 +1,5 @@
+The Company MUST perform only what the approved revision describes
+
+Whichever revision is approved, the Company MUST perform each operation at most once
+
+the Company doesn't know whether it took effect, for example after a timeout in one of its own systems, the Company MUST NOT respond as if it failed.

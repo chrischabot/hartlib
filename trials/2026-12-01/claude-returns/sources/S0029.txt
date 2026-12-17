@@ -1,0 +1,5 @@
+* If both kinds of rule match, Ask first wins.
+
+background work raised the card, it expires after 30 minutes.
+
+* When you ask for an email in chat, it goes out once Auto Review allows it.

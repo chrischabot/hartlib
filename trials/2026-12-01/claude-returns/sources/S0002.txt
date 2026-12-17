@@ -1,0 +1,11 @@
+Claude Duet has a virtual machine with its own browser, so it doesn't require your laptop or phone to be on.
+
+before it sends a message, makes a payment, signs a document, or deletes anything, it shows you exactly what it's about to do and waits for your approval
+
+personal errands, such as booking tickets, aren't quite as strong, and it can't yet show you its browser
+
+Claude Duet checks your connected accounts every few hours
+
+A research preview is available by waitlist today, starting with US Pro, Max, and Ultra subscribers.
+
+Claude Duet confirms the item with you, and Link asks you to approve the spend.

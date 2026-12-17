@@ -1,0 +1,9 @@
+Dots can do nearly anything using their own cloud computer, their own browser, and the apps you've connected.
+
+Custom Rules let you allow specific actions, require approval, or block them.
+
+restricted to be read-only, which means that they can't send messages, change app content, or control your browser or computer
+
+We're beginning to roll out dots across Pro, Business Premium, and Enterprise plans in eligible markets.
+
+This helps determine what work can proceed, what needs approval, and what you must do yourself.

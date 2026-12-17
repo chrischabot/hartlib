@@ -1,0 +1,5 @@
+Returns follow a fixed set of default answers and report back only once confirmed.
+
+Amazon account (must be logged in)
+
+A Suspicious status means the skill should be used with extra caution.

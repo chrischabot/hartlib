@@ -1,0 +1,7 @@
+Approving a purchase requires biometric verification, such as Face ID or Touch ID, on a supported device.
+
+For order status, cancellations, returns, or refunds, contact the merchant using the details on its receipt or website.
+
+It does not confirm that the merchant has placed your order.
+
+ChatGPT Wallet is rolling out to eligible ChatGPT Pro users in the United States.

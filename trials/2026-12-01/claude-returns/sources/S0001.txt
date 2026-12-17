@@ -1,0 +1,13 @@
+Muse runs on Muse Secure VM, a dedicated secure computer with its own browser
+
+Muse checks with the person before sensitive actions like sending an email or making a purchase.
+
+Nothing Muse does reaches the internet unless the Sentinel approves it
+
+Muse has no visibility into people's passwords or payment methods.
+
+free coverage for damaged or lost items, price drops, no-fee returns, and a return guarantee on eligible purchases
+
+whether it reads their mail or can also send on their behalf
+
+Muse is rolling out in the US on iOS, Android, and muse.ai

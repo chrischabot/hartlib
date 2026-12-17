@@ -1,0 +1,1 @@
+Wiring Gmail inbox events into OpenClaw through Google Pub/Sub, with a restricted reader agent for untrusted mail.

@@ -1,0 +1,5 @@
+Proactive research has additional restrictions: its tools cannot directly send messages to other people, change content through plugins, or control a browser or computer.
+
+For supported sign-ins, your dot pauses while you enter your credentials in a secure login form. The form sends your credentials directly to the browser environment without exposing them to the model.
+
+Your dot can also make purchases using a card you've saved on a merchant's website. These purchases require your approval, which may be given in advance when it specifically covers the purchase.

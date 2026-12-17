@@ -1,0 +1,3 @@
+When Sentinel's decision resolves to ask the user, Sentinel creates a pending approval and execution stops.
+
+They're bound to the particular connector/destination and use case.

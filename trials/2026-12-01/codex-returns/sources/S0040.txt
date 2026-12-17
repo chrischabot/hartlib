@@ -1,0 +1,1 @@
+the method of return (for example, a shipping label), and the current status of the delivery (tracking information).

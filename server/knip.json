@@ -1,0 +1,6 @@
+{
+  "$schema": "node_modules/knip/schema.json",
+  "entry": ["web/client.tsx", "scripts/*.mjs", "tests/**/*.test.ts"],
+  "project": ["src/**/*.{ts,tsx}", "web/**/*.{ts,tsx}", "scripts/**/*.mjs", "tests/**/*.ts"],
+  "ignoreDependencies": ["@biomejs/biome"]
+}

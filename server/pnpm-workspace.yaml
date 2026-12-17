@@ -1,0 +1,15 @@
+packages:
+  - "."
+
+# The Worker toolchain needs these two build scripts; everything else keeps the defaults.
+allowBuilds:
+  esbuild: true
+  workerd: true
+  core-js-pure: false
+
+# A release must be eight days old before it is resolved, so a hijacked one has time to be caught.
+minimumReleaseAge: 11520
+
+# Wrangler's Cloudflare client brings a deprecated polyfill for something every supported Node has. This one only hands back Node's own.
+overrides:
+  node-domexception: npm:@nolyfill/domexception@1.0.28

@@ -1,0 +1,1 @@
+All shipments to be requested. Shipments must have the same courier and their labels must be pending or generated.

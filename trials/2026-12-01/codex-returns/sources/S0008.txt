@@ -1,0 +1,3 @@
+It runs through a small local control service inside the Gateway (loopback only) and is isolated from your personal browser.
+
+so you can pause agent input for sign-ins, 2FA, CAPTCHAs, or private Chrome settings and password management.

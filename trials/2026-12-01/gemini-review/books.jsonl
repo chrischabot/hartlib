@@ -1,0 +1,2 @@
+{"id": "B0001", "kind": "study", "title": "Parcelbot (fixture): dossier", "file": "B0001-parcelbot-fixture-dossier.md", "edition": 1, "lane": "codex", "family": "openai", "date": "2026-11-21"}
+{"id": "B0002", "kind": "report", "title": "Review of Parcelbot proposed facts and dossier (R0001)", "file": "B0002-review-of-parcelbot-proposed-facts-and-dossier-r00.md", "edition": 1, "lane": "gemini", "family": "google", "date": "2026-12-01"}

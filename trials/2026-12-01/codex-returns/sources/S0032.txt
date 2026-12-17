@@ -1,0 +1,1 @@
+that file points personal agents to the store's UCP profile.

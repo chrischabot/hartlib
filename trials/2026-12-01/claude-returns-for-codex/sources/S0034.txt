@@ -1,0 +1,7 @@
+Drop-off location: Use AMAZON_RETURN_DROPOFF or Whole Foods
+
+Only message the user once it's confirmed with a brief summary:
+
+Default Answers (use unless user specifies otherwise)
+
+Security checkReviewVersion1.0.0UpdatedMay 18, 2026

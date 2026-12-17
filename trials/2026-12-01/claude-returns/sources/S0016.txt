@@ -1,0 +1,5 @@
+Amazon started blocking Meta's Muse from browsing and buying on Amazon.com on Sunday, roughly two weeks after the personal agent launched on September 8.
+
+Meta never told Amazon that Muse would visit the store, the agent does not identify itself while it browses, and it appears to capture and store customer credentials.
+
+It uses built-in connectors for partners such as Gmail and OpenTable, and it drives an ordinary browser session for everything else.

@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "sessionStart": [
+      { "command": "node ./scripts/hartlib-hook.mjs --harness cursor --lane {{LANE}}" }
+    ]
+  }
+}

@@ -1,0 +1,1 @@
+If the mailpiece was not collected, the notice will detail why.

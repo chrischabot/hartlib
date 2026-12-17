@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Prose standard"
+  short_description: "Technical prose standard and mechanical check for library books"
+  default_prompt: "Use $hartlib-prose before drafting or revising a book chapter in the Hartlib library."

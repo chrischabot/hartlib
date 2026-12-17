@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Product research"
+  short_description: "Dossiers, capability studies, prompts and skills, techniques"
+  default_prompt: "Use $hartlib-product-research for this work in the Hartlib library."

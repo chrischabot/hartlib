@@ -1,0 +1,43 @@
+{
+	// Format and lint for all first-party code. Generated files and stylesheets are left out.
+	"$schema": "./server/node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"server/{src,web,scripts,tests}/**/*.{ts,tsx,mjs}",
+			"server/*.ts",
+			"scripts/**/*.mjs",
+			"installer/**/*.mjs",
+			"plugins/**/*.{ts,mjs}",
+			"handbook/**/*.mjs",
+			"!**/*.gen.ts",
+			"!**/node_modules"
+		]
+	},
+	"formatter": { "indentStyle": "tab", "lineWidth": 160 },
+	"linter": {
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				"noExplicitAny": "error",
+				"noImportCycles": "error",
+				// "${CLAUDE_PLUGIN_ROOT}" is written for the harness to expand.
+				"noTemplateCurlyInString": "off"
+			},
+			"style": {
+				// A longer file holds more than one subject. Move one of them to a file of its own.
+				"noExcessiveLinesPerFile": { "level": "error", "options": { "maxLines": 500 } },
+				// noUncheckedIndexedAccess makes `match[1]!` the way to say a group is always there.
+				"noNonNullAssertion": "off"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["installer/**", "plugins/**"],
+			"formatter": { "indentStyle": "space", "indentWidth": 2 },
+			"javascript": { "formatter": { "semicolons": "asNeeded" } },
+			// The Pi extension is compiled by Pi, not here, so there is no error for @ts-expect-error to expect.
+			"linter": { "rules": { "suspicious": { "noTsIgnore": "off" } } }
+		}
+	]
+}

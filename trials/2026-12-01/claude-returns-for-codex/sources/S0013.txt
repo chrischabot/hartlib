@@ -1,0 +1,9 @@
+"Always allow" applies from then on to the same kind of operation in that app.
+
+Muse accepted an offer below the market price and sent the buyer the YouTuber's home address.
+
+Duet's "Don't ask again" rule cannot be used for payments, transfers, deleting orders, or creating accounts, no matter how many times you approve.
+
+dots treats operations the user clearly requested in the prompt as "pre-approved," and a purchase may also be treated as approved if clearly requested.
+
+The same update also changed it so that email requested in chat is sent without an approval screen if Auto-review passes it.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Market and positioning"
+  short_description: "Positioning, growth, adoption and market surveys"
+  default_prompt: "Use $hartlib-market-and-positioning for this work in the Hartlib library."

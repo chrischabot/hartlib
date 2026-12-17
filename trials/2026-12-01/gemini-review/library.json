@@ -1,0 +1,9 @@
+{
+  "created": "2026-12-01",
+  "lanes": {
+    "claude": "anthropic",
+    "codex": "openai",
+    "gemini": "google",
+    "owner": "owner"
+  }
+}

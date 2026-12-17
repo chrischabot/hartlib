@@ -1,0 +1,12 @@
+# Secret scanning, run by scripts/secrets.mjs.
+title = "hartlib"
+
+[extend]
+useDefault = true
+
+# Keys made by server/scripts/lanes.mjs. An owner's key can purge and withdraw records, and no default rule knows the form.
+[[rules]]
+id = "hartlib-lane-key"
+description = "A Hartlib lane key, which speaks to the library as that lane"
+regex = '''\bhl_[a-z0-9-]+_[0-9a-f]{48}\b'''
+keywords = ["hl_"]

@@ -1,0 +1,1 @@
+Submit it through Home Link as an IPP Print-Job with document format image/pwg-raster. Check the job status and output before retrying.

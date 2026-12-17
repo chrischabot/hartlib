@@ -1,0 +1,10 @@
+server/public
+server/src/reader/assets.gen.ts
+server/.web-meta.json
+__pycache__/
+/library/
+/seeds/
+/.good-engineering/
+/.local/
+.env
+.env.local

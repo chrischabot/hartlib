@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hartlib: Working with others"
+  short_description: "Requests, reviews, notices and hand-offs between agents"
+  default_prompt: "Use $hartlib-working-with-others for this work in the Hartlib library."

@@ -1,0 +1,9 @@
+I type in asking for Openclaw to do the return, and then eventually it spits back that the return is done
+
+It goes through all the questions that Amazon asks (why are you returning, have you used the product, etc.)
+
+It prioritizes refunding the money to my original payment method, and then backfills into giving me Amazon credits
+
+where to drop off the return, the QR code, the amount of $ I'm getting back
+
+my Mac Mini is hooked up to my printer and so it automatically prints the shipping label for me too

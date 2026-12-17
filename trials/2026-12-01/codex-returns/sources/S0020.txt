@@ -1,0 +1,7 @@
+Select date & time of pickup.
+
+pack the item, print and attach the FedEx return label
+
+Show the bar code to the delivery driver when they arrive
+
+Only eligible items will be available to return.

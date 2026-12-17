@@ -1,0 +1,1 @@
+Akamai Bot Manager fronts tools.usps.com/go/TrackConfirmAction and m.usps.com/m/TrackConfirmAction. A non-browser request gets a 200 with about 220 KB of obfuscated abck challenge JS and Akamai-Grn and X-Akamai-Transformed headers.

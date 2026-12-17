@@ -1,0 +1,1 @@
+Actions that cost money - buying a label, voiding a label - always require your explicit confirmation. The AI will show you the carrier, service, price, and addresses, then wait for a "yes" before proceeding.

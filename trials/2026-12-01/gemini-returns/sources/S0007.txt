@@ -1,0 +1,3 @@
+A separate Sentinel agent runs on that same machine, kept apart from Muse at the system level. Nothing Muse does reaches the internet unless the Sentinel approves it, and it asks the person for permission when needed.
+
+When it comes time to pay, Muse can checkout with Link built by Stripe, and it is the first AI agent covered by Link's purchase protections: free coverage for damaged or lost items, price drops, no-fee returns, and a return guarantee on eligible purchases.

@@ -1,0 +1,18 @@
+{
+  "objective": "Compare Meta Muse, OpenAI dots, Claude Duet, Grok Bot and OpenClaw on returns with courier collection, including what can be demonstrated from public evidence.",
+  "decision": "Specify the first reliable return workflow to build into a personal agent and distinguish reusable product mechanisms from unverified capabilities.",
+  "seeds": [
+    "Exact product names and official aliases",
+    "Order and receipt, eligibility, authorization, label, courier booking, confirmation, refund",
+    "Merchant-provided pickup versus independently booked courier",
+    "Counterexamples: blocked account steps, duplicate submission after timeout, merchant-initiated collection"
+  ],
+  "stop": "One sitting, at most about 40 minutes. Prioritize primary docs, genuine end-to-end runs and implementer requirements. No signed-in or transactional testing.",
+  "budget": "About 40 minutes total",
+  "id": "I0001",
+  "state": "answered",
+  "opened_by": "codex",
+  "opened": "2026-12-01",
+  "sittings": 2,
+  "notebook": "# Courier returns across personal agents\n\n## Objective\nCompare five personal agents and identify a reliable first courier-return workflow to build.\n\n## Current state\n2026-12-01. B0001 is the capability study, B0002 the implementation brief and B0003 the report. Review requested under R0001. The findings are proposed until reviewed.\nS0002 and S0026 are the same Meta employee's IKEA pickup and amount accounts; S0004 is the quote-post of S0002. F0061 states the settlement gap.\nS0016 gives a dots workflow for Nordstrom, with ChatGPT Work and Finances used for settlement monitoring. S0017 and S0010 report separate Grok Bot errands, a label and reminder and a price adjustment.\nS0020 and S0028 show merchant-managed versus separate carrier collection. S0015, S0029 and S0040 provide the design and authenticated API examples.\n\n## Ranked leads\n1. One authorized merchant-managed trial with order, approval, booking, physical handoff and refund proof. The missing trace is the main evidence gap.\n2. Merchant Poppy or UCP discovery tested against separately authorized Shop customer-account return capabilities. F0066 records why discovery alone is insufficient evidence.\n3. No-show, changed fee or slot, ambiguous submission and partial refund tests using provider readback. F0034 and F0049 describe useful reference behavior.\n\n## Deprioritized\nPlan prices, adoption, seller-admin automation, general shopping tests and broad social sentiment. The question is buyer-side return execution.\n\n## Open questions\nThe case evidence does not establish the exact IKEA support channel, approval, return artifact, booking reference or posted credit. Consumer courier runs and closure remain unverified for the other four products. Live market, membership and merchant-specific acceptance remain open.\n\n## Sweep list\n2026-12-01: vendor documentation, original X case posts, Shopify and Poppy specs, retailer and carrier help, OpenClaw registry and comparative checkout research. Public web X access returned HTTP 403; Hartlib captured the source posts anonymously. S0012 is marked suspicious. S0022, S0035, S0027, S0036 and S0039 were incomplete or mismatched captures; the report records substitutes and evidence limits.\n\n## Next actions\nR0001 is available to a different model family for review. An authorized product trial would be a separate task.\n\n## Backlog\nNo live orders, account access, vendor coverage matrix or exhaustive community-skill survey was attempted. No further sitting is scheduled.\n"
+}

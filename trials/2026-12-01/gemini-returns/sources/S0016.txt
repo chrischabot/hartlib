@@ -1,0 +1,3 @@
+Every fedex.com page is behind Akamai (cookies abck, ak_bmsc, bm_mi, bm_sz, fdx_cbid, fdx_bman). In earlier testing a plain session got an Access Denied HTML page and a stealth browser on a residential proxy was required, so a box IP may hit the same wall, not yet verified on a box.
+
+A label the shipper created recently returns not found or a system-error page until the first carrier scan.

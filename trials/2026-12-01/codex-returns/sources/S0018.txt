@@ -1,0 +1,5 @@
+Choose Accept or Decline. Before each call, the Bot shows who it will call; choose Call or Cancel.
+
+Phone calls are available in the US only, from the Grok Bot desktop and phone apps.
+
+When Take over shows, choose it to join the call yourself.

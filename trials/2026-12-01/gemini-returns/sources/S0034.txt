@@ -1,0 +1,1 @@
+To sign in, a Bot uses a login saved in Vault first, then a connected password manager such as 1Password, then asks you with a Secure Form.

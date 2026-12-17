@@ -1,0 +1,3 @@
+Every Bot on your account uses one persistent cloud computer. They share its files, browser sessions, and logins so they can hand work off.
+
+When Teach a task is available, record one browser workflow from the computer view. The Bot turns the demonstration into a draft skill that you can review and test. The rollout may be gradual, and the recording is limited to ten minutes.

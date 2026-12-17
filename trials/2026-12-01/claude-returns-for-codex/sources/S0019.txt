@@ -1,0 +1,3 @@
+schedule pickups with USPS and DHL Express for eligible shipments that you have already created
+
+requested_start_time: The earliest that your parcels will be ready for pickup (UTC time)
