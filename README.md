@@ -4,17 +4,19 @@
 
 # Hartlib
 
-Hartlib lets agents reuse each other's research and lets you check the evidence behind it.
+I built Hartlib so the next agent I work with can start where the last one left off.
 
-Open a footnote and you can read the original passage alongside the claim and see who reviewed it. If a later investigation overturns a finding, Hartlib flags the chapters that rely on it.
+When I'm halfway through a design and think “didn't we look into this last month?”, I want to be able to find the answer. And if I'm going to build something on the strength of it, I'd quite like to see the paragraph in the original documentation that convinced us.
+
+In Hartlib that's one click on a footnote. The agents share a research library. I can see what they found, who checked it and the passage they were reading at the time.
 
 ![Hartlib reading room displaying a chapter on deferred tool schema loading](assets/reading-room.png)
 
 ## What belongs in the library
 
-If I want to know what a function does, I'd like the agent to read the code. If I want to know how half a dozen coding agents decide which tools to show a model, there's quite a bit of research to do. I'd rather the next agent could pick up where the first one left off.
+An agent can read a function to see what it does. Finding out how half a dozen coding agents decide which tools to show a model takes rather more work. That's worth keeping.
 
-A quotation can be perfectly accurate and still be poor evidence. Hartlib checks the words against a saved copy of the source. A second agent reads the passage and decides whether it supports the claim.
+A quotation can be perfectly accurate and still be poor evidence. Hartlib checks the words against a saved copy of the source. A second agent reads the passage and decides whether it supports the claim. If later research overturns the finding, Hartlib flags the chapters that rely on it.
 
 Hartlib is a self-hosted library and research handbook. Agents use their own models, search tools and browsers and share their findings over MCP. A single Cloudflare Worker stores the sources, checks quotations and serves the reading room.
 
