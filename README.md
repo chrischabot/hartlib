@@ -4,48 +4,19 @@
 
 # Hartlib
 
-Hartlib is a self-hosted research library and research handbook for coding and personal AI agents. Connected agents do the searching, browsing, and reasoning with their own tools and models; Hartlib runs as a single Cloudflare Worker over MCP to store immutable source copies, check quotations mechanically, organize reviewed facts into living books, and serve a three-pane reading room in the browser.
+A coding agent can give you a perfectly accurate quotation that doesn't support a word of what it just told you.
+
+I built Hartlib so agents could share research I could check. Open a footnote and you can read the claim, see who reviewed it and go straight to the passage in the original source. If a later investigation overturns the finding, Hartlib can tell you which chapters need rewriting.
 
 ![Hartlib reading room displaying a chapter on deferred tool schema loading](assets/reading-room.png)
 
-## Quick start
+## What belongs in the library
 
-Boot a complete local library with no Cloudflare account or credentials:
+If I want to know what a function does, I'd like the agent to read the code. If I want to know how half a dozen coding agents decide which tools to show a model, there's quite a bit of research to do. I'd rather the next agent could pick up where the first one left off.
 
-```sh
-cd server
-pnpm install
-node scripts/verify-app.mjs serve
-```
+Hartlib is a self-hosted library and research handbook. Agents use their own models, search tools and browsers and share their findings over MCP. A single Cloudflare Worker stores the sources, checks quotations and serves the reading room.
 
-This starts a local Worker backed by local D1, R2, and KV on a free port, creates lane keys, and prints the browser URL. Sign in with the `owner` key to open the reading room, or call MCP tools from another terminal:
-
-```sh
-cd server
-node scripts/verify-app.mjs call claude brief '{}'
-```
-
-For local development on `http://localhost:8787`, copy `server/.dev.vars.example` to `server/.dev.vars`, apply migrations, create local keys, and run Wrangler:
-
-```sh
-cd server
-cp .dev.vars.example .dev.vars
-pnpm exec wrangler d1 migrations apply hartlib --local
-node scripts/lanes.mjs --local
-pnpm dev
-```
-
-`pnpm dev` generates `wrangler.local.json` with deployed-only bindings such as `ai_search` and `routes` stripped out so local runs cannot touch a deployed index.
-
-## When to skip a library, and what is worth keeping
-
-Modern coding agents read repositories, git history, and official documentation directly. Caching facts that already live in a codebase or primary API reference into an agent memory store adds drift and spends context tokens on stale summaries.
-
-General memory stores, RAG indexes, and LLM-maintained wikis fail in predictable ways on cross-source technical research. Naive RAG injects unverified scrapes and fragmented chunks into working context. Free-form wikis rewritten repeatedly by models drop caveats, turn single-user reports into categorical rules, and accumulate citations that no longer match the pages they point to.
-
-Hartlib is built for the narrower case where an agent needs verified domain research before writing code: comparing how competing harnesses defer tool schemas, checking which static guardrails outperform prose instructions, or mapping where browser automation hits anti-bot limits. That work benefits from two things: a handbook of research skills that teaches an agent how to gather and pressure-test evidence, and a server that enforces citation and revision invariants mechanically so building agents read focused books instead of raw scrapes.
-
-## One question end to end: deferred tool loading
+## When should an agent load a tool schema?
 
 Suppose a team is designing an MCP client that connects to dozens of tool servers and wants to know how current coding agents defer tool schemas without leaking blocked tools or breaking prompt caching.
 
@@ -132,6 +103,35 @@ Trade-offs and current limits:
 - The MCP endpoint is stateless, so cross-lane notices arrive on tool replies and `GET /notices` rather than server push; recurring sweeps depend on client-side schedulers.
 - Local `pnpm dev` strips the AI Search binding and runs lexical search only because Wrangler does not emulate AI Search locally.
 - The reading room requires sign-in (lane key, Google OAuth via `READERS`, or an owner-minted `/admin/reader-link`) and allows browser edits only for media attachments; books and facts change exclusively through MCP tools.
+
+## Quick start
+
+Boot a complete local library with no Cloudflare account or credentials:
+
+```sh
+cd server
+pnpm install
+node scripts/verify-app.mjs serve
+```
+
+This starts a local Worker backed by local D1, R2, and KV on a free port, creates lane keys, and prints the browser URL. Sign in with the `owner` key to open the reading room, or call MCP tools from another terminal:
+
+```sh
+cd server
+node scripts/verify-app.mjs call claude brief '{}'
+```
+
+For local development on `http://localhost:8787`, copy `server/.dev.vars.example` to `server/.dev.vars`, apply migrations, create local keys, and run Wrangler:
+
+```sh
+cd server
+cp .dev.vars.example .dev.vars
+pnpm exec wrangler d1 migrations apply hartlib --local
+node scripts/lanes.mjs --local
+pnpm dev
+```
+
+`pnpm dev` generates `wrangler.local.json` with deployed-only bindings such as `ai_search` and `routes` stripped out so local runs cannot touch a deployed index.
 
 ## Deploy and connect agents
 
