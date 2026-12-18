@@ -1,5 +1,6 @@
-// Rebuilds the semantic index from the catalogue. Safe to run again: an item with the same name is replaced.
-//   node scripts/reindex.mjs [--origin https://hartlib.example.com] [--kinds book,fact,source,media] [--after F0400]
+// Rebuilds the semantic index from the catalogue, and takes out what is gone from it: retired facts, folded books, purged
+// sources. Safe to run again: an item with the same name is replaced.
+//   node scripts/reindex.mjs [--origin https://hartlib.example.com] [--kinds book,fact,source,media,gone] [--after F0400]
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) 
 const origin = flag("--origin", deployed);
 const key = JSON.parse(readFileSync(flag("--keys-file", join(homedir(), ".config", "hartlib", "keys.json")), "utf8")).owner;
 
-for (const kind of flag("--kinds", "book,fact,source,media").split(",")) {
+for (const kind of flag("--kinds", "book,fact,source,media,gone").split(",")) {
 	let after = flag("--after", "");
 	let total = 0;
 	while (after !== null) {
@@ -26,5 +27,5 @@ for (const kind of flag("--kinds", "book,fact,source,media").split(",")) {
 		if (page.error) console.log(`${kind}: ${page.error}`);
 		after = page.next;
 	}
-	console.log(`${kind}: ${total} indexed`);
+	console.log(`${kind}: ${total} ${kind === "gone" ? "removed" : "indexed"}`);
 }

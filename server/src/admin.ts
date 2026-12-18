@@ -1,7 +1,7 @@
 // Owner-only upkeep: bringing a folder library into the catalogue, and rebuilding the semantic index.
 import { chapterEntries } from "./books";
 import { type Env, indexing, json, severally, unindexing } from "./core";
-import { bookItems, SENDING, sendItem } from "./meaning";
+import { bookItems, SENDING, sendItem, unindexSemantic } from "./meaning";
 import { finishMedia, type MediaRow, mediaText, semanticMedia } from "./media";
 import type { BookReview, Evidence, FactData, SourceData } from "./records";
 import { sourceText } from "./sources";
@@ -267,6 +267,7 @@ async function entriesOf(env: Env, refs: string[]): Promise<Map<string, Set<stri
 /** Upload a slice of the catalogue to the semantic index, and put back what the full-text index lacks of it. Call repeatedly with the returned `next` until it is null. */
 export async function reindex(env: Env, kind: string, after: string, count: number): Promise<{ indexed: number; next: string | null; error?: string }> {
 	if (!env.SEARCH) return { indexed: 0, next: null, error: "no semantic index is bound" };
+	if (kind === "gone") return removeGone(env, after, count);
 	let rows: Array<{ id: string; name: string; content: string }> = [];
 	/** Where the next slice of books begins, since a book is many items. */
 	let last: string | null | undefined;
@@ -327,6 +328,24 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 		),
 	);
 	return { indexed, next: last === undefined ? (rows.length === count ? rows.at(-1)!.id : null) : last, error };
+}
+
+/** Takes out of the index by meaning what no search shows any more: left there, it fills the few places an answer has. */
+async function removeGone(env: Env, after: string, count: number): Promise<{ indexed: number; next: string | null; error?: string }> {
+	const gone = await env.DB.prepare(
+		`SELECT name FROM (SELECT 'fact-' || id AS name FROM facts WHERE status = 'retired'
+		UNION ALL SELECT 'book-' || id FROM books WHERE folded_into IS NOT NULL
+		UNION ALL SELECT 'source-' || id FROM sources WHERE status = 'purged') WHERE name > ? ORDER BY name LIMIT ?`,
+	)
+		.bind(after, count)
+		.all<{ name: string }>();
+	const names = gone.results.map((row) => row.name);
+	const left = await unindexSemantic(env, names);
+	return {
+		indexed: names.length - left.length,
+		next: names.length === count ? names.at(-1)! : null,
+		...(left.length ? { error: `could not be removed: ${left.join(" ")}` } : {}),
+	};
 }
 
 /** What a fact's quotations rest on. While it is the same, a passage once found in its source is there still: a stored copy is never edited. */

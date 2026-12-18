@@ -130,3 +130,17 @@ test("an item the index by meaning has no time for is sent again", async () => {
 	await expect(sendItem(busy, { name: "fact-F0001x.md", content: "Never." }, 1)).rejects.toThrow("rate limited");
 	it.search.held.delete("fact-F0000.md");
 });
+
+test("what is gone from the catalogue is taken out of the index by meaning, slice by slice", async () => {
+	const kept = await it.fact("The weir is whole.");
+	const gone = [await it.fact("The weir is broken."), await it.fact("The weir is of clay.")];
+	await it.settled();
+	for (const fact of gone) await it.env.DB.prepare("UPDATE facts SET status = 'retired' WHERE id = ?").bind(fact).run();
+	let after: string | null = "";
+	while (after !== null) {
+		const slice: Awaited<ReturnType<typeof reindex>> = await reindex(it.env, "gone", after, 1);
+		expect(slice.error).toBeUndefined();
+		after = slice.next;
+	}
+	expect([...gone, kept].map((fact) => it.search.held.has(`fact-${fact}.md`))).toEqual([false, false, true]);
+});

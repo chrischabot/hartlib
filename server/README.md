@@ -49,7 +49,7 @@ The owner's own pictures, documents, slides, workbooks and recordings, kept besi
 
 The library reads the text of PDF, Word, PowerPoint, Excel, Markdown, HTML and plain files of up to 20 MB, so that search finds them by it. It reads no text out of a scan or a picture, keeps the first two million characters of a longer text, and shows a date in a workbook as Excel's number for the day. Smaller copies of a picture are made by Cloudflare Images when first asked for and then kept in R2, so each picture uses at most two of the account's monthly transformations; past the allowance, the original is shown.
 
-Files may be sent many at a time. A library that cannot keep up answers 503 and says to send the file again, which the reading room, the script and the `curl` line an agent is given all do by themselves. Sending a file again never doubles it, and completes whatever a fault left undone. `node scripts/reindex.mjs --kinds media` does the same for every item at once, and `--kinds fact` and `--kinds book` put back what search lacks of those.
+Files may be sent many at a time. A library that cannot keep up answers 503 and says to send the file again, which the reading room, the script and the `curl` line an agent is given all do by themselves. Sending a file again never doubles it, and completes whatever a fault left undone. `node scripts/reindex.mjs --kinds media` does the same for every item at once, and `--kinds fact` and `--kinds book` put back what search lacks of those. `--kinds gone` takes retired facts, folded books and purged sources out of the index by meaning, should any be left there.
 
 A file is always served so that it cannot run: markup as plain text, a drawing inside a sandbox, and a type the browser has no safe viewer for as a download.
 
