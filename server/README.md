@@ -74,7 +74,7 @@ node scripts/lanes.mjs --local          # local lanes; keys in .dev.keys.json
 pnpm dev                                # http://localhost:8787 (copy .dev.vars.example to .dev.vars first)
 pnpm smoke                              # integration checks over MCP, against an empty library it boots and removes
 pnpm test                               # every test; see below for the kinds
-pnpm ready                              # every check, as CI runs them: before a commit or a deploy
+pnpm ready                              # every check: before a commit or a deploy
 pnpm run release                            # put the commit live: every check, migrations, the Worker, then the two below
 pnpm check:live && pnpm check:library   # what only the deployed library can answer; both only read
 ```

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Everything that must hold before a change is committed or deployed. CI runs this same file.
+# Everything that must hold before a change is committed or deployed.
 #   sh scripts/ready.sh          all of it
 #   sh scripts/ready.sh --fast   static checks, and the unit tests that the changes since origin/main can affect
 set -eu

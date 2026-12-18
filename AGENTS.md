@@ -6,7 +6,7 @@
 
 ```
 sh scripts/ready.sh --fast                  # while working: static checks and affected unit tests
-sh scripts/ready.sh                         # before a commit or a deploy; CI runs the same file
+sh scripts/ready.sh                         # before a commit or a deploy
 cd server && node scripts/verify-app.mjs serve   # a real, empty library to try a change in
 ```
 
