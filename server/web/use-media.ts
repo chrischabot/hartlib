@@ -1,12 +1,13 @@
 // The media the app has in hand: the list being looked at, the item that is open, and what is attached to the open book.
 import { useCallback, useEffect, useState } from "react";
 import { loadAttached, loadItem, loadMedia } from "./api";
+import { mediaQuery } from "./route";
 import type { Attached, Boot, MediaDetail, MediaPage, Route } from "./types";
 import { useUploads } from "./uploads";
 
 /** The question a list asks of the library, which also names the answer. */
 function queryOf({ list }: Route): string {
-	if (list.kind === "media") return new URLSearchParams({ q: list.q, in: list.in, type: list.type }).toString();
+	if (list.kind === "media") return mediaQuery(list) || "q=";
 	return list.kind === "search" && list.q ? new URLSearchParams({ q: list.q, limit: "12" }).toString() : "";
 }
 

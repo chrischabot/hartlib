@@ -471,6 +471,39 @@
             "pattern": "^M\\d{4,}$"
           }
         },
+        "items": {
+          "minItems": 1,
+          "maxItems": 50,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^M\\d{4,}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "describe": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string"
+              },
+              "tags": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
         "title": {
           "type": "string"
         },

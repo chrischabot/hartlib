@@ -185,7 +185,7 @@ const address = intake.text.match(/http\S+\/upload\/[a-f0-9]{64}\//)?.[0];
 const received = await (await fetch(`${address}label.svg`, { method: "PUT", body: `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${stamp} --></svg>` })).text();
 const mediaId = received.match(/^M\d{4,}/)?.[0];
 check("a file sent to an upload address is kept", !!mediaId && /\(image\)/.test(received), received);
-await call("claude", "media", { action: "update", id: mediaId, describe: `A shipping label for the Parcelbot ${stamp} depot.` });
+await call("claude", "media", { action: "update", items: [{ id: mediaId, describe: `A shipping label for the Parcelbot ${stamp} depot.` }] });
 const pictured = await call("companion", "search", { query: `shipping label ${stamp} depot`, kinds: ["media"] });
 check("a described picture is found by its description", pictured.text.startsWith(mediaId), pictured.text);
 const placing = (id, base_edition, more = {}) =>

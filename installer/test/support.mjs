@@ -14,6 +14,7 @@ export const ROOT = mkdtempSync(join(tmpdir(), "hartlib-test-"))
 export const HOME = join(ROOT, "home")
 export const PROJECT = join(ROOT, "project")
 export const HARNESSES = ["claude", "codex", "agy", "cursor", "pi", "opencode"]
+export const LIBRARY = "https://hartlib.example.com/mcp"
 export const CLOSED = "http://127.0.0.1:9/mcp" // nothing listens here: the server "is not deployed yet"
 
 if (resolve(HOME) === resolve(homedir()) || !HOME.startsWith(tmpdir())) throw new Error("refusing to test outside a temporary directory")
@@ -30,7 +31,7 @@ export const check = (name, ok, detail = "") => {
 }
 
 // Only PATH and the fake HOME reach the installer, so no CODEX_HOME or CLAUDE_CONFIG_DIR of the real user can leak in.
-export const env = (extra = {}) => ({ PATH: process.env.PATH, HOME, ...extra })
+export const env = (extra = {}) => ({ PATH: process.env.PATH, HOME, HARTLIB_URL: LIBRARY, ...extra })
 export const run = (args, extra) => {
   const r = spawnSync(process.execPath, [CLI, ...args], { env: env(extra), encoding: "utf8" })
   return { code: r.status, out: r.stdout + r.stderr }

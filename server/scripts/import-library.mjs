@@ -6,11 +6,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { origin as deployed } from "./deployment.mjs";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const origin = flag("--origin", process.env.HARTLIB_ORIGIN ?? "https://hartlib.example.com");
+const origin = flag("--origin", deployed);
 const local = /localhost|127\.0\.0\.1/.test(origin);
 const keysFile = flag("--keys-file", local ? join(here, ".dev.keys.json") : join(homedir(), ".config", "hartlib", "keys.json"));
 const library = flag("--library", join(here, "..", "library"));

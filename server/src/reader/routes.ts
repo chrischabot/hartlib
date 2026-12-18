@@ -91,7 +91,8 @@ async function page(env: Env, who: Reader, route: NonNullable<ReturnType<typeof 
 		shelves: list,
 		route,
 	};
-	const looking = route.list.kind === "media" ? { q: route.list.q, collection: route.list.in, kind: route.list.type } : null;
+	const looking =
+		route.list.kind === "media" ? { q: route.list.q, collection: route.list.in, kind: route.list.type, tag: route.list.tag, by: route.list.by } : null;
 	const [items, marks, hits, attached, media, item] = await Promise.all([
 		route.list.kind === "latest" ? latest(env, who.email) : Promise.resolve(undefined),
 		book ? marksFor(env, who.email, book.id) : Promise.resolve(undefined),
@@ -133,6 +134,8 @@ async function mediaApi(request: Request, env: Env, url: URL, who: Reader, ctx: 
 				q: said("q"),
 				collection: said("in"),
 				kind: said("type"),
+				tag: said("tag"),
+				by: said("by"),
 				offset: Number(said("from")) || 0,
 				...(Number(said("limit")) > 0 ? { limit: Number(said("limit")) } : {}),
 			}),

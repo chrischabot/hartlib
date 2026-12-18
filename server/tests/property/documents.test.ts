@@ -1,5 +1,6 @@
+import fc from "fast-check";
 import { expect, test } from "vitest";
-import { documentText } from "../../src/documents";
+import { documentText, gridRows } from "../../src/documents";
 import { DOCX, kindOf, PDF, PPTX, typeOf, XLSX } from "../../src/file-types";
 import { pdf, slides, word, workbook, zip } from "../files";
 
@@ -8,6 +9,25 @@ const read = (bytes: Uint8Array<ArrayBuffer>, type: string) => documentText(byte
 test("a PDF is read page by page, and one without words is empty", async () => {
 	expect(await read(pdf("The lamp is brass.", "The door is oak."), PDF)).toBe("[page 1]\nThe lamp is brass.\n\n[page 2]\nThe door is oak.");
 	expect(await read(pdf("", ""), PDF)).toBe("");
+});
+
+test("a data file is read cell by cell, whatever its cells hold, and no further than asked", () => {
+	const cell = fc.string({ maxLength: 12 }).map((text) => text.replaceAll("\r", ""));
+	fc.assert(
+		fc.property(fc.array(fc.array(cell, { minLength: 2, maxLength: 4 }), { maxLength: 8 }), (rows) => {
+			const written = rows.map((row) => row.map((text) => `"${text.replaceAll('"', '""')}"`).join(",")).join("\r\n");
+			expect(gridRows(written, ",", 100)).toEqual(rows.filter((row) => row.some(Boolean)));
+		}),
+	);
+	expect(gridRows('name\tnote\nMara\tsays "no"\n\nBrann\t', "\t", 100)).toEqual([
+		["name", "note"],
+		["Mara", 'says "no"'],
+		["Brann", ""],
+	]);
+	expect(gridRows("a,b\n1,2\n3,4", ",", 2)).toEqual([
+		["a", "b"],
+		["1", "2"],
+	]);
 });
 
 test("a Word file keeps its headings, lists and tables", async () => {

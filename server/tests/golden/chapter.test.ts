@@ -64,6 +64,11 @@ test("pictures stand where they are placed, side by side when their lines meet, 
 	expect(preview(text)).toBe("By day. Then: Inline !x is words.");
 });
 
+test("a line of links to other pages is left out of the preview", () => {
+	const source = "[Game bible](/b/B0001/play) · [Camera and hands](/b/B0001/camera)\n\nSee [the plan](/b/B0002) before you start.";
+	expect(preview(source)).toBe("See the plan before you start.");
+});
+
 test("its preview is its first words without markup", () => {
 	expect(preview(chapter, 90)).toBe("Plus costs 19 dollars a month. See B0003, F0044 and the page. Deeper first A quiet and…");
 });

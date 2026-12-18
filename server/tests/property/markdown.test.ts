@@ -17,7 +17,7 @@ const OWN_TAGS = [
 	/^<p class="(?:file|gone)">$/,
 	/^<a href="\/media\/M\d{4,}" data-m="M\d{4,}">$/,
 	/^<img src="\/media\/M\d{4,}\/large" alt="[^"<>]*"(?: width="\d+" height="\d+")? loading="lazy" decoding="async">$/,
-	/^<(?:video|audio) src="\/media\/M\d{4,}\/file" aria-label="[^"<>]*" controls preload="(?:metadata|none)"(?: playsinline)?>$/,
+	/^<(?:video|audio) src="\/media\/M\d{4,}\/file(?:#t=0\.1)?" aria-label="[^"<>]*" controls preload="(?:metadata|none)"(?: playsinline)?>$/,
 	/^<button type="button" class="ref" data-f="F\d{4,}">$/,
 	/^<button type="button" class="fn" aria-haspopup="dialog" data-f="F\d{4,}(?: F\d{4,})*" aria-label="Note \d+, \d+ facts?">$/,
 ];

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { origin } from "./deployment.mjs";
 
 const mode = process.argv[2];
 assert(["legacy", "packet"].includes(mode), "use legacy or packet");
@@ -14,7 +15,6 @@ const cases = [
 	["Connectors", "B0094", 25, "Governing permissions, approvals, and runtime policy"],
 	["Files", "B0091", 30, "Generating images, video and audio"],
 ];
-const origin = process.env.HARTLIB_ORIGIN ?? "https://hartlib.example.com";
 let calls = 0;
 async function read(args) {
 	const response = await fetch(`${origin}/mcp`, {

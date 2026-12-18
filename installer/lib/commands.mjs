@@ -14,10 +14,11 @@ export function install(h, o, log) {
   if (!AUTH[h].includes(ctx.auth)) throw new Refusal(`${h} cannot use --auth ${ctx.auth}; it takes ${AUTH[h].join(", ")}`)
   if (ctx.auth === "inline" && ctx.scope === "project") throw new Refusal("--auth inline writes the key into the config, so it is allowed only with --global")
   if (ctx.auth === "inline" && !ctx.key) throw new Refusal(`--auth inline needs a key for lane '${ctx.lane}' in HARTLIB_KEY or ${keysFile(ctx)}`)
+  if (!ctx.named) throw new Refusal(`say where your library is: --url https://your-library.example.com/mcp, or set HARTLIB_URL`)
   const { ops, notes } = plan(ctx)
-  const lines = ops.map((op) => apply(op, ctx)).filter(Boolean)
+  const lines = ops.flatMap((op) => apply(op, ctx) ?? [])
   log(`${h} (${ctx.scope}, lane ${ctx.lane}, auth ${ctx.auth}): ${lines.length ? "" : "nothing to change"}`)
-  for (const l of lines) log(tidy(ctx, `  ${ctx.dryRun ? "would " : ""}${l}`))
+  for (const l of lines) log(tidy(ctx, `  ${ctx.dryRun && !l.startsWith("kept") ? "would " : ""}${l}`))
   if (!ctx.key && ctx.auth !== "oauth") log(tidy(ctx, `  note: no key for lane '${ctx.lane}' yet; put one in ${keysFile(ctx)} or set HARTLIB_KEY`))
   if (ctx.key && ctx.auth === "oauth" && AUTH[h].length > 1 && AUTH[h][0] === "oauth")
     log(
@@ -33,9 +34,9 @@ export function uninstall(h, o, log) {
   const { ops } = plan(ctx)
   const sharers = ctx.scope === "project" ? [...SHARE_SKILLS, "agy"] : SHARE_SKILLS
   const keepShared = sharers.some((other) => other !== h && installed(other, o))
-  const lines = ops.map((op) => remove(op, ctx, keepShared)).filter(Boolean)
+  const lines = ops.flatMap((op) => remove(op, ctx, keepShared) ?? [])
   log(`${h} (${ctx.scope}): ${lines.length ? "" : "nothing installed"}`)
-  for (const l of lines) log(tidy(ctx, `  ${ctx.dryRun ? "would " : ""}${l}`))
+  for (const l of lines) log(tidy(ctx, `  ${ctx.dryRun && !l.startsWith("kept") ? "would " : ""}${l}`))
   if (keepShared && ops.some((op) => op.shared && exists(op.path)))
     log("  note: the skills in .agents/skills stay, because another installed harness reads them")
 }
@@ -44,7 +45,7 @@ export function uninstall(h, o, log) {
 export function build(list, o, log) {
   const out = resolve(o.out)
   for (const h of list) {
-    const ctx = context(h, { ...o, auth: "oauth" })
+    const ctx = context(h, { ...o, auth: "oauth", whole: true })
     const files = packageTree(h, ctx, { skills: true, whole: true })
     rmSync(join(out, h), { recursive: true, force: true })
     for (const [rel, v] of files) write(join(out, h, rel), part(v).content)

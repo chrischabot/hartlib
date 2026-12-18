@@ -36,10 +36,13 @@ Harnesses: ${HARNESSES.join(", ")}
     .join(", ")})
   --auth MODE      helper (a command reads the key from HARTLIB_KEY or ~/.config/hartlib/keys.json when the harness connects),
                    env (the config names HARTLIB_KEY), oauth (no header), inline (the key is written into the config).
-                   Default: helper where the harness can run one (claude, codex, pi), oauth elsewhere.
+                   Default: helper where the harness can run one (claude, codex, pi), oauth elsewhere; auto returns to it.
   --no-allow       do not pre-approve the library's own tools
-  --url URL        your library's MCP endpoint (or set HARTLIB_URL; default: ${ENDPOINT})
-  --dry-run        print what would change and change nothing`
+  --url URL        your library's MCP endpoint, such as ${ENDPOINT} (or set HARTLIB_URL)
+  --dry-run        print what would change and change nothing
+
+Installing again brings the handbook up to date and keeps the address, lane and way to authenticate each harness has,
+unless you name another. A Hartlib section of AGENTS.md that you have put in your own words is left as it is.`
 
 function parse(argv) {
   const o = { positional: [], allow: true }
@@ -67,7 +70,7 @@ export async function main(argv, env = process.env, log = console.log) {
     return 0
   }
   if (o.global && o.project) throw new Refusal("--global and --project exclude each other")
-  Object.assign(o, { env, home: env.HOME || homedir(), url: o.url ?? env.HARTLIB_URL ?? ENDPOINT })
+  Object.assign(o, { env, home: env.HOME || homedir(), url: o.url ?? (env.HARTLIB_URL || undefined) })
   const list = target === "all" || (cmd === "doctor" && !target) ? HARNESSES : [target]
   if (!list.every((h) => HARNESSES.includes(h))) throw new Refusal(`'${target ?? ""}' is not a harness; choose one of ${HARNESSES.join(", ")}, or all`)
 

@@ -25,7 +25,7 @@ const book: Book = {
 			edition: 2,
 			date: "2026-12-01",
 			facts: 1,
-			html: '<p>It costs 19.<button type="button" class="fn" data-f="F0001">1</button></p>',
+			html: '<p><a href="/b/B0001/abstract">In short</a> <a href="/media/M0001/file">The file</a></p><p>It costs 19.<button type="button" class="fn" data-f="F0001">1</button></p>',
 		},
 	],
 };
@@ -41,7 +41,19 @@ const fact: Fact = {
 };
 const oven: MediaItem = { id: "M0001", title: "The oven", description: "", kind: "image", name: "oven.png", width: 40, height: 30, picture: true };
 const plan: MediaItem = { id: "M0002", title: "The plan", description: "", kind: "document", name: "plan.pdf", picture: false };
-const opened: MediaDetail = { ...oven, type: "image/png", size: "2 KB", collection: "", tags: [], added: "2026-12-01", lane: "owner", read: false, places: [] };
+const hearth: MediaItem = { ...oven, id: "M0004", title: "The hearth" };
+const film: MediaItem = { id: "M0003", title: "The door", description: "", kind: "video", name: "door.mp4", picture: false };
+const opened: MediaDetail = {
+	...oven,
+	type: "image/png",
+	size: "2 KB",
+	collection: "",
+	tags: ["night"],
+	added: "2026-12-01",
+	lane: "owner",
+	read: false,
+	places: [],
+};
 let attached: Attached;
 const boot: Boot = {
 	reader: "reader@example.com",
@@ -66,7 +78,7 @@ const answers: Array<[RegExp, unknown]> = [
 	[/^\/api\/facts\?ids=F0001$/, [fact]],
 	[/^\/api\/marks$/, { ok: true }],
 	[/^\/api\/book\/B0001/, book],
-	[/^\/api\/media\?/, { items: [oven, plan], total: 2, collections: [{ name: "Field Notes", count: 2 }] }],
+	[/^\/api\/media\?/, { items: [oven, plan, film, hearth], total: 4, collections: [{ name: "Field Notes", count: 3 }], tags: [{ name: "night", count: 2 }] }],
 	[/^\/api\/media\/M0001$/, opened],
 	[/^\/api\/(attach|detach)$/, { said: "done" }],
 	[/^\/media\?/, { id: "M0001", held: false }],
@@ -166,6 +178,49 @@ test("a click meant for a new tab is the browser's to handle", async () => {
 	expect(document.querySelector("h1")?.textContent).toBe("Abstract");
 });
 
+test("a link in a chapter to another page opens it in place, and one to a file is the browser's", async () => {
+	await click(link("Pricing"));
+	await click(link("In short"));
+	expect(location.pathname).toBe("/b/B0001/abstract");
+	expect(document.querySelector("h1")?.textContent).toBe("Abstract");
+	await click(link("Pricing"));
+	const left = vi.fn((event: Event) => {
+		expect(event.defaultPrevented).toBe(false);
+		event.preventDefault();
+	});
+	document.addEventListener("click", left, { once: true });
+	act(() => void link("The file")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })));
+	expect(left).toHaveBeenCalled();
+	expect(location.pathname).toBe("/b/B0001/pricing");
+});
+
+test("a picture seen large is drawn nearer when pressed, and a swipe brings the next", async () => {
+	await click(link("Media"));
+	await click(link("The oven"));
+	await click(document.querySelector(".media-shown"));
+	const picture = () => document.querySelector(".lightbox img")!.getAttribute("src");
+	await click(document.querySelector(".stage"));
+	expect(picture(), "the file itself").toBe("/media/M0001/file");
+	await click(document.querySelector(".stage"));
+	expect(picture()).toBe("/media/M0001/large");
+	const swipe = async (from: number, to: number) => {
+		const touch = (type: string, x: number) =>
+			Object.assign(new Event(type, { bubbles: true }), {
+				touches: type === "touchstart" ? [{ clientX: x, clientY: 0 }] : [],
+				changedTouches: [{ clientX: x, clientY: 0 }],
+			});
+		act(() => void document.querySelector(".stage")!.dispatchEvent(touch("touchstart", from)));
+		act(() => void document.querySelector(".stage")!.dispatchEvent(touch("touchend", to)));
+		await settle();
+	};
+	await swipe(300, 280);
+	expect(picture(), "a small movement is not a swipe").toBe("/media/M0001/large");
+	await swipe(300, 100);
+	expect(picture()).toBe("/media/M0004/large");
+	await swipe(100, 300);
+	expect(picture()).toBe("/media/M0001/large");
+});
+
 test("a chapter shows what is attached to it, and a picture opens large without leaving the page", async () => {
 	await click(link("Pricing"));
 	expect([...document.querySelectorAll(".gallery .tile")].map((tile) => tile.textContent)).toEqual(["The oven", "PDFThe plan"]);
@@ -181,7 +236,7 @@ test("a chapter shows what is attached to it, and a picture opens large without 
 test("the paperclip attaches media to the open chapter, and marks what is already there", async () => {
 	await click(link("Pricing"));
 	await click(document.querySelector('[aria-label="Attach pictures or files"]'));
-	const pressed = () => [...document.querySelectorAll(".picker .tile")].map((choice) => choice.getAttribute("aria-pressed"));
+	const pressed = () => [...document.querySelectorAll(".picker .tile")].slice(0, 2).map((choice) => choice.getAttribute("aria-pressed"));
 	expect(pressed()).toEqual(["true", "true"]);
 	attached = { "B0001/Pricing": [oven] };
 	await click(document.querySelectorAll(".picker .tile")[1]);
@@ -236,4 +291,19 @@ test("the media list opens an item, and narrowing keeps an address", async () =>
 	await settle();
 	expect(location.pathname + location.search).toBe("/media/M0001?type=image");
 	expect(asked.at(-1)).toContain("type=image");
+	const order = document.querySelector('select[aria-label="Order"]') as unknown as HTMLSelectElement;
+	act(() => {
+		order.value = "title";
+		order.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	await settle();
+	expect(location.search).toBe("?type=image&by=title");
+	expect(document.querySelector(".tiles video")?.getAttribute("src")).toBe("/media/M0003/file#t=0.1");
+
+	await click(document.querySelector(".media-shown"));
+	expect(document.querySelector(".lightbox img")?.getAttribute("src")).toBe("/media/M0001/large");
+	await click(document.querySelector('.lightbox [aria-label="Close"]'));
+	await click(link("night"));
+	expect(location.pathname + location.search, "a tag gathers what carries it").toBe("/media?tag=night");
+	expect((document.querySelector('select[aria-label="Tag"]') as unknown as HTMLSelectElement).value).toBe("night");
 });

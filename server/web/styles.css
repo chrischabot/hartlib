@@ -600,6 +600,14 @@ a {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.row-title.whole,
+.face-title {
+	white-space: normal;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	line-clamp: 2;
+}
 .row-date {
 	flex: none;
 	font-size: 12.5px;
@@ -977,7 +985,8 @@ a {
 	background: var(--subtle);
 	box-shadow: inset 0 0 0 1px var(--border);
 }
-.face img {
+.face img,
+.face video {
 	width: 100%;
 	height: 100%;
 	min-height: 0;
@@ -991,8 +1000,6 @@ a {
 	font-size: 13px;
 	line-height: 1.35;
 	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .tile[aria-current] .face,
 .tile[aria-pressed="true"] .face {
@@ -1256,10 +1263,25 @@ iframe.media-shown {
 	margin: 0;
 	padding: calc(12px + var(--top)) 12px calc(8px + var(--bottom));
 }
-.lightbox img {
+.stage {
 	flex: 1;
 	min-height: 0;
+	cursor: zoom-in;
+}
+.stage img {
+	display: block;
+	width: 100%;
+	height: 100%;
 	object-fit: contain;
+}
+.stage[data-near] {
+	overflow: auto;
+	cursor: zoom-out;
+}
+.stage[data-near] img {
+	max-width: none;
+	height: auto;
+	margin: 0 auto;
 }
 .lightbox figcaption {
 	display: flex;

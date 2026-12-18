@@ -7,9 +7,9 @@
 //   /b/B0058/<chapter>        a book's chapters, reading one
 //   /search?q=…               search results
 //   /search/B0058/<chapter>?q=…
-//   /media?q=…&in=…&type=…    pictures and files, narrowed by words, collection and kind
+//   /media?q=…&in=…&type=…    pictures and files, narrowed by words, collection and kind, by tag=… too, in the order by=title
 //   /media/M0001?…            one of them, open beside the same list
-import type { Route } from "./types";
+import type { MediaRef, Route } from "./types";
 
 const BOOK = /^B\d{4,}$/;
 const MEDIA = /^M\d{4,}$/;
@@ -28,7 +28,11 @@ export function parseRoute(pathname: string, search: string): Route | null {
 	if (parts.length === 1 && parts[0] === "shelves") return { list: { kind: "latest" }, top: true };
 	if (parts[0] === "media") {
 		if (parts.length > 2 || (parts[1] !== undefined && !MEDIA.test(parts[1]))) return null;
-		return { list: { kind: "media", q, in: said("in"), type: said("type") }, ...(parts[1] ? { media: parts[1] } : {}) };
+		const [tag, by] = [said("tag"), said("by")];
+		return {
+			list: { kind: "media", q, in: said("in"), type: said("type"), ...(tag ? { tag } : {}), ...(by === "title" ? { by } : {}) },
+			...(parts[1] ? { media: parts[1] } : {}),
+		};
 	}
 	const [head, book, chapter, extra] = parts;
 	if (extra !== undefined || (book !== undefined && !BOOK.test(book))) return null;
@@ -38,12 +42,15 @@ export function parseRoute(pathname: string, search: string): Route | null {
 	return null;
 }
 
+/** What a media list asks for, as an address writes it. */
+export const mediaQuery = ({ q, in: collection, type, tag = "", by = "" }: MediaRef): string =>
+	new URLSearchParams(Object.entries({ q, in: collection, type, tag, by }).filter(([, value]) => value)).toString();
+
 export function routeHref(route: Route): string {
 	if (route.top) return "/shelves";
 	if (route.list.kind === "media") {
-		const { q, in: collection, type } = route.list;
-		const params = new URLSearchParams(Object.entries({ q, in: collection, type }).filter(([, value]) => value));
-		return `/media${route.media ? `/${route.media}` : ""}${params.size ? `?${params}` : ""}`;
+		const asked = mediaQuery(route.list);
+		return `/media${route.media ? `/${route.media}` : ""}${asked ? `?${asked}` : ""}`;
 	}
 	const tail = route.book ? `/${route.book}${route.chapter ? `/${encodeURIComponent(route.chapter)}` : ""}` : "";
 	if (route.list.kind === "book") return `/b/${route.list.id}${route.chapter ? `/${encodeURIComponent(route.chapter)}` : ""}`;

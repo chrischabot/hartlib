@@ -2,7 +2,8 @@
 
 import { readFileSync } from "node:fs"
 import { join, resolve, sep } from "node:path"
-import { AUTH, LANE } from "./base.mjs"
+import { AUTH, ENDPOINT, LANE } from "./base.mjs"
+import { plan } from "./plan.mjs"
 
 export const keysFile = (ctx) => join(ctx.home, ".config", "hartlib", "keys.json")
 
@@ -17,6 +18,15 @@ export function laneKey(ctx, lane) {
   return undefined
 }
 
+/** What an earlier install of this harness chose: its address, lane and way to authenticate. */
+function chosen(ctx) {
+  try {
+    return JSON.parse(readFileSync(join(plan(ctx).home, "hartlib.json"), "utf8"))
+  } catch {
+    return {}
+  }
+}
+
 export function context(h, o) {
   const scope = o.project ? "project" : "global"
   const ctx = {
@@ -25,13 +35,19 @@ export function context(h, o) {
     env: o.env,
     home: o.home,
     project: o.project ? resolve(o.project) : undefined,
-    lane: o.lane ?? LANE[h],
-    url: o.url,
-    allow: o.allow,
+    lane: LANE[h],
+    url: ENDPOINT,
+    auth: "oauth",
     dryRun: o.dryRun,
   }
+  const before = o.whole ? {} : chosen(ctx)
+  ctx.lane = o.lane ?? before.lane ?? ctx.lane
+  ctx.named = o.url ?? before.url
+  ctx.url = ctx.named ?? ENDPOINT
+  ctx.allow = o.allow && before.allow !== false
   ctx.key = laneKey(ctx, ctx.lane)
-  ctx.auth = o.auth && o.auth !== "auto" ? o.auth : h === "pi" && !ctx.key ? "oauth" : AUTH[h][0]
+  const usual = h === "pi" && !ctx.key ? "oauth" : AUTH[h][0]
+  ctx.auth = o.auth === "auto" ? usual : (o.auth ?? (AUTH[h].includes(before.auth) ? before.auth : usual))
   return ctx
 }
 

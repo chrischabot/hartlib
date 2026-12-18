@@ -71,8 +71,8 @@ export function useUploads(onKept: () => void) {
 				}
 				if (--running.current === 0) onKept();
 			};
-			// Each takes its first file before the next is started.
-			while (running.current < AT_ONCE && queue.current.length) void work();
+			// Each takes its first file before the next is started. A page shows its files in the order they arrive, so those go singly.
+			while (running.current < (target.book ? 1 : AT_ONCE) && queue.current.length) void work();
 		},
 		[onKept],
 	);

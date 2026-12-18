@@ -5,15 +5,18 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { client } from "./client.mjs";
+import { origin as deployed } from "./deployment.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const origin = flag("--origin", process.env.HARTLIB_ORIGIN ?? "https://hartlib.example.com");
+const origin = flag("--origin", deployed);
 const { rpc, call } = client(origin, JSON.parse(readFileSync(flag("--keys-file", join(homedir(), ".config/hartlib/keys.json")), "utf8")));
 
 // On 13 December 2026 a chapter with its evidence took 157 ms at the median and 479 ms at the slowest.
 const MEDIAN_LIMIT_MS = 500;
 const SLOWEST_LIMIT_MS = 2000;
+// The index by meaning is given four seconds before a search answers without it.
+const SEARCH_LIMIT_MS = 5000;
 
 let failed = 0;
 const check = (name, ok, detail = "") => {
@@ -32,12 +35,23 @@ const found = (await call("codex", "search", { query: question, kinds: ["book", 
 const hit = found.split("\n").find((line) => /^[BF]\d{4,} {2}/.test(line));
 check("search finds by meaning", Boolean(hit) && !found.includes("Partial search"), (hit ?? found.split("\n")[0]).slice(0, 130));
 
+const timed = async (work) => {
+	const start = performance.now();
+	await work();
+	return Math.round(performance.now() - start);
+};
+const searches = [];
+for (const query of ["agent memory", "permission prompts for browser agents", question]) searches.push(await timed(() => call("codex", "search", { query })));
+check("a search answers in good time", Math.max(...searches) <= SEARCH_LIMIT_MS, `${searches.join(", ")} ms`);
+
+const listed = (await rpc("codex", "tools/list", {})).result?.tools?.map((tool) => tool.name) ?? [];
+const told = (await call("companion", "brief")).text.match(/^TOOLS: ([^.]+)\./m)?.[1].split(", ") ?? [];
+check("the brief names the tools there are", listed.length > 0 && listed.every((name) => told.includes(name)), `${listed.length} tools`);
+
 const books = (await call("codex", "read", { list: "books" })).text.match(/^B\d{4,}/gm) ?? [];
 const times = [];
 for (const id of books.slice(0, 10)) {
-	const start = performance.now();
-	await call("codex", "read", { id, chapter: "Abstract", evidence: true });
-	times.push(Math.round(performance.now() - start));
+	times.push(await timed(() => call("codex", "read", { id, chapter: "Abstract", evidence: true })));
 }
 times.sort((a, b) => a - b);
 const median = times[Math.floor(times.length / 2)];

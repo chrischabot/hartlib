@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -38,9 +39,16 @@ describe("an agent", () => {
 			const said: string[] = [];
 			for (const name of ["north light.png", "tides.pdf"]) said.push((await run("curl", ["-sS", "-T", join(folder, name), address])).stdout);
 			expect(said).toEqual([
-				expect.stringMatching(/^M\d+ kept: "north light" \(image\)\n$/),
+				`${said[0]!.match(/^M\d+/)![0]} kept: "north light" (image); sha256 ${createHash("sha256").update(picture).digest("hex")}\n`,
 				expect.stringMatching(/^M\d+ kept: "tides" \(document\); \d+ characters/),
 			]);
+			writeFileSync(join(folder, "quay.png"), fresh());
+			const own = new URLSearchParams({ title: "The quay", describe: "Wet stone steps.", tags: "steps" });
+			const quay = (await run("curl", ["-sS", "-T", join(folder, "quay.png"), `${address}quay.png?${own}`])).stdout.match(/^M\d+/)![0];
+			expect((await library.call("claude", "read", { id: quay })).text).toMatch(
+				/The quay\n[\s\S]*collection: Coast\ntags: harbour, steps\n.*Wet stone steps\./,
+			);
+
 			const [light, tides] = said.map((line) => line.match(/M\d+/)![0]) as [string, string];
 
 			const { result } = await library.rpc("codex", "tools/call", { name: "read", arguments: { id: light } });
@@ -139,6 +147,27 @@ describe("the reading room", () => {
 	});
 	const post = (reader: typeof read, path: string, body: object, headers = {}) => reader(path, { method: "POST", body: JSON.stringify(body), headers });
 
+	test("shows a data file as a table, and gathers by tag and in the order of titles", async () => {
+		const collection = `Rules ${stamp}`;
+		const rules = await added("rules.tsv", `id\tname\n${Array.from({ length: 250 }, (_, i) => `r${i}\tRule ${i} ${stamp}`).join("\n")}`, {
+			collection,
+			tags: "rules,numbers",
+		});
+		const plan = await added("a plan.md", `# Plan ${stamp}`, { collection, tags: "rules" });
+		const shown = (await (await read(`/api/media/${rules}`)).json()) as MediaDetail;
+		expect(shown.html).toContain("<th>id</th><th>name</th>");
+		expect(shown.html).toContain(`<td>r199</td><td>Rule 199 ${stamp}</td>`);
+		expect(shown.html).not.toContain("<td>r200</td>");
+		expect(shown.html).toContain("These are the first 200 rows.");
+		const list = async (more: object) => (await (await read(`/api/media?${new URLSearchParams({ in: collection, ...more })}`)).json()) as MediaPage;
+		expect((await list({ by: "title" })).items.map((item) => item.id)).toEqual([plan, rules]);
+		expect((await list({ tag: "numbers" })).items.map((item) => item.id)).toEqual([rules]);
+		expect((await list({})).tags).toEqual([
+			{ name: "rules", count: 2 },
+			{ name: "numbers", count: 1 },
+		]);
+	});
+
 	test("lists, opens, describes, attaches and deletes", async () => {
 		const reply = await read(`/media?${new URLSearchParams({ name: "sketch.png", collection: `Bible ${stamp}`, book, chapter: "Mara" })}`, {
 			method: "PUT",
@@ -192,10 +221,47 @@ test("the owner sends a folder from the command line, twice without doubling, it
 		const upload = (...more: string[]) =>
 			run(process.execPath, [script, folder, "--collection", `Folder ${stamp}`, "--origin", origin, "--keys-file", inject("keysFile"), ...more]);
 		expect((await upload("--dry-run")).stdout).toMatch(/front\.png {2}\[characters, mara\]\n.*notes\.md\n2 files would be sent/);
-		expect((await upload()).stdout).toContain("2 added, 0 already held, 0 failed");
-		expect((await upload()).stdout).toContain("0 added, 2 already held, 0 failed");
+		expect((await upload()).stdout).toContain("2 added, 0 already held, 0 already sent, 0 failed");
+		expect((await upload()).stdout).toContain("0 added, 2 already held, 0 already sent, 0 failed");
 		const listed = await library.call("companion", "read", { list: "media", collection: `Folder ${stamp}`, tag: "mara" });
 		expect(listed.text).toMatch(/\[image; Folder \d+; characters, mara\] front/);
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
+	}
+});
+
+test("a manifest sends each file with what is known of it, onto its page in order, and sends only what changed the next time", async () => {
+	const folder = mkdtempSync(join(tmpdir(), "hartlib-manifest-"));
+	try {
+		const filed = await library.call("claude", "file", {
+			what: "book",
+			kind: "study",
+			title: `Atlas ${stamp}`,
+			text: "## Abstract\n\nAn atlas.\n\n## Capes\n\nTwo.",
+		});
+		const book = filed.text.match(/B\d{4,}/)![0];
+		for (const name of ["one.png", "two.png", "three.png"]) writeFileSync(join(folder, name), fresh());
+		const long = `A cape at ${stamp}. ${"Grey water. ".repeat(600)}`;
+		const list: Array<Record<string, unknown>> = [
+			{ path: "one.png", title: "First cape", describe: long, tags: ["cape"], book, chapter: "Capes", caption: "North" },
+			{ path: "two.png", title: "Second cape", describe: "A low cape.", book, chapter: "Capes" },
+			{ path: "three.png", collection: `Atlas ${stamp}` },
+		];
+		const [manifest, out] = [join(folder, "files.json"), join(folder, "ids.json")];
+		const script = join(import.meta.dirname, "../../scripts/upload-media.mjs");
+		const upload = async () => {
+			writeFileSync(manifest, JSON.stringify(list));
+			return (await run(process.execPath, [script, "--manifest", manifest, "--out", out, "--origin", origin, "--keys-file", inject("keysFile")])).stdout;
+		};
+		expect(await upload()).toContain("3 added, 0 already held, 0 already sent, 0 failed");
+		const ids = (JSON.parse(readFileSync(out, "utf8")) as Array<{ id: string }>).map((entry) => entry.id);
+		const page = (await library.call("companion", "read", { id: book, chapter: "Capes" })).text;
+		expect(page).toMatch(new RegExp(`${ids[0]} .*First cape.*\\(caption: North\\)\\n +${ids[1]} .*Second cape: A low cape`));
+		expect((await library.call("claude", "read", { id: ids[0]! })).text).toContain(long.trim());
+		list[2]!.title = "Third";
+		expect(await upload()).toContain("0 added, 1 already held, 2 already sent, 0 failed");
+		list.push({ path: "gone.png" });
+		await expect(upload()).rejects.toThrow(/not there, so nothing was sent:\n.*gone\.png/);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}

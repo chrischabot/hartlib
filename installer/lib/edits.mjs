@@ -43,11 +43,13 @@ export const disallow = (rule) => (o) => {
 
 const ours = (v) => JSON.stringify(v ?? null).includes("hartlib-hook.mjs")
 
-/** Adds one entry to hooks[event] and removes the one an earlier install left there. */
+/** Adds one entry to hooks[event], in the place of the one an earlier install left there. */
 export const hook = (event, entry) => (o) => {
   const hooks = isObject(o.hooks) ? o.hooks : {}
-  const kept = (Array.isArray(hooks[event]) ? hooks[event] : []).filter((e) => !ours(e))
-  return { ...o, hooks: { ...hooks, [event]: [...kept, entry] } }
+  const held = Array.isArray(hooks[event]) ? hooks[event] : []
+  const at = held.findIndex(ours)
+  const next = at < 0 ? [...held, entry] : held.flatMap((e, i) => (i === at ? [entry] : ours(e) ? [] : [e]))
+  return { ...o, hooks: { ...hooks, [event]: next } }
 }
 export const unhook = (event) => (o) => {
   if (!isObject(o.hooks) || !Array.isArray(o.hooks[event]) || !o.hooks[event].some(ours)) return o
@@ -74,6 +76,13 @@ export function withBlock(text, style, body) {
   if (i >= 0 && j > i) return text.slice(0, i) + block + text.slice(j + end.length)
   const base = text.replace(/\s+$/, "")
   return `${(base ? `${base}\n\n` : "") + block}\n`
+}
+/** What stands inside our fence, or undefined when it is not there. */
+export function blockIn(text, style) {
+  const [begin, end] = FENCE[style]
+  const i = text.indexOf(begin)
+  const j = text.indexOf(end)
+  return i >= 0 && j > i ? text.slice(i + begin.length, j).trim() : undefined
 }
 export function withoutBlock(text, style) {
   const [begin, end] = FENCE[style]

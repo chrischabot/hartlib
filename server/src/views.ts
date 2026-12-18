@@ -4,7 +4,8 @@ import { type Env, json, type Lane, logEvent, need, refuse } from "./core";
 import { addressedTo, type InquiryRow, notesOn, openRequests, type RequestRow, readInquiry, readRequest } from "./desk";
 import { readFact, readFacts } from "./facts";
 import { HANDBOOK } from "./handbook.gen";
-import { listMedia, readMedia } from "./media";
+import { readMedia } from "./media";
+import { listMedia } from "./media-find";
 import { pictureFor } from "./pictures";
 import type { BookData, FactData, RequestData, Statement } from "./records";
 import { getSource, readSource, type SourceRow } from "./sources";
@@ -44,14 +45,27 @@ export async function notices(env: Env, lane: Lane): Promise<string> {
 	return `NOTICE: ${fresh.length} request(s) arrived since your last brief: ${fresh.map((r) => `${r.id} (${r.kind}, from ${r.from_lane})`).join(", ")}. Read them with read.`;
 }
 
+/** Named in every brief, because a client may keep the list it was given when it first connected. */
+export const TOOLS = ["brief", "guide", "search", "read", "compare", "history", "capture", "file", "media", "review", "inquire", "request", "subscribe"];
+
 export async function brief(env: Env, lane: Lane): Promise<string> {
-	const c = await counts(env);
-	const lanes = await env.DB.prepare("SELECT name, family, scope, last_seen FROM lanes ORDER BY name").all<{
-		name: string;
-		family: string;
-		scope: string;
-		last_seen: string | null;
-	}>();
+	const since = lastBrief(env, lane);
+	const [c, lanes, requests, answered, work] = await Promise.all([
+		counts(env),
+		env.DB.prepare("SELECT name, family, scope, last_seen FROM lanes ORDER BY name").all<{
+			name: string;
+			family: string;
+			scope: string;
+			last_seen: string | null;
+		}>(),
+		openRequests(env),
+		since.then((at) =>
+			env.DB.prepare("SELECT id, kind, accepted_by FROM requests WHERE from_lane = ? AND status = 'done' AND json_extract(data, '$.finished') > ? ORDER BY id")
+				.bind(lane.name, at)
+				.all<{ id: string; kind: string; accepted_by: string }>(),
+		),
+		lane.scope === "reader" ? [] : whatNeedsDoing(env, lane),
+	]);
 	const recent = new Date(Date.now() - 15 * 60_000).toISOString();
 	const may = {
 		reader: "read books, facts and tables, and ask for research with request",
@@ -61,10 +75,11 @@ export async function brief(env: Env, lane: Lane): Promise<string> {
 	const lines = [
 		`STATUS: the library holds ${c.sources} sources, ${c.facts} facts (${c.checked} checked, ${c.proposed} proposed, ${c.contested} contested), ${c.books} books and ${c.inquiries} open inquiries${c.media ? `, and ${c.media} pictures, documents and other media` : ""}. Today is ${today()}.`,
 		`YOU ARE: lane ${lane.name}, family ${lane.family}, a ${lane.scope}: you may ${may}.`,
+		`READING ROOM: ${env.ORIGIN} is where people read the books, with their pictures, and where the owner adds files. Give them the address of what you made: ${env.ORIGIN}/b/B0001 for a book, ${env.ORIGIN}/media/M0001 for a picture.`,
 		`LANES: ${lanes.results.map((l) => `${l.name} (${l.family}${l.scope === "researcher" ? "" : `, ${l.scope}`}${l.last_seen && l.last_seen > recent && l.name !== lane.name ? ", here now" : ""})`).join(", ")}`,
+		`TOOLS: ${TOOLS.join(", ")}. If your client does not offer one of these it is holding an older list: reconnect this server before you look for a way round it.`,
 		"NOTICES:",
 	];
-	const requests = await openRequests(env);
 	const mine = requests.filter((r) => addressedTo(r, lane));
 	const taken = requests.filter((r) => r.accepted_by === lane.name && r.status === "accepted");
 	for (const r of taken)
@@ -76,73 +91,66 @@ export async function brief(env: Env, lane: Lane): Promise<string> {
 			`  ${r.id} [${r.kind}, ${state}] from ${r.from_lane}: ${String(json<RequestData>(r.data, {}).what ?? "").slice(0, 100)}  (read it in full with read)`,
 		);
 	}
-	const answered = await env.DB.prepare(
-		"SELECT id, kind, accepted_by FROM requests WHERE from_lane = ? AND status = 'done' AND json_extract(data, '$.finished') > ? ORDER BY id",
-	)
-		.bind(lane.name, await lastBrief(env, lane))
-		.all<{ id: string; kind: string; accepted_by: string }>();
 	for (const r of answered.results) lines.push(`  ${r.id} [${r.kind}] which you asked for was finished by ${r.accepted_by}: read the result with read`);
 	if (lines.at(-1) === "NOTICES:") lines.push("  none");
 
-	if (lane.scope !== "reader") {
-		const hasReturn =
-			"EXISTS (SELECT 1 FROM json_each(facts.data,'$.verdicts') v WHERE json_extract(v.value,'$.verdict') NOT IN ('supported','could_not_check'))";
-		const summaries = await env.DB.batch<{ id: string; total: number }>([
-			env.DB.prepare(`SELECT id,count(*) OVER() AS total FROM facts WHERE status='proposed' AND NOT ${hasReturn} ORDER BY id LIMIT 12`),
-			env.DB.prepare(`SELECT id,count(*) OVER() AS total FROM facts WHERE status='proposed' AND family=? AND ${hasReturn} ORDER BY id LIMIT 12`).bind(
-				lane.family,
-			),
-			env.DB.prepare("SELECT id,count(*) OVER() AS total FROM facts WHERE status IN ('checked','contested') AND review_by<? ORDER BY id LIMIT 12").bind(
-				today(),
-			),
-		]);
-		const [toReview = [], back = [], stale = []] = summaries.map((r) => r.results);
-		const books = (
-			await env.DB.prepare(
-				"SELECT id,family,kind,edition,json_object('needs_revision',json_extract(data,'$.needs_revision'),'closed',json_extract(data,'$.closed') IS NOT NULL,'result',json_extract(data,'$.result.result'),'reviewed',json_extract(data,'$.result.edition')) AS summary FROM books WHERE folded_into IS NULL",
-			).all<{ id: string; family: string; kind: string; edition: number; summary: string }>()
-		).results.map((b) => ({
-			...b,
-			d: json<{ needs_revision?: BookData["needs_revision"]; closed?: number; result?: string; reviewed?: number }>(b.summary, {}),
-		}));
-		const flagged = books.filter((b) => b.d.needs_revision);
-		// A book returned by its reviewer needs work until its author revises it into a later edition.
-		const judged = books.filter(
-			(b) => b.family === lane.family && !b.d.closed && ["revise", "unreliable"].includes(b.d.result ?? "") && !((b.d.reviewed ?? b.edition) < b.edition),
-		);
-		const arrivals = await env.DB.prepare(
-			"SELECT id, title FROM sources WHERE json_extract(data, '$.arrival') IS NOT NULL AND json_extract(data, '$.dismissed') IS NULL AND status = 'read' ORDER BY id DESC LIMIT 12",
-		).all<{ id: string; title: string }>();
-		const paused = await env.DB.prepare("SELECT id FROM subscriptions WHERE status = 'paused' AND misses >= 5").all<{ id: string }>();
-		const show = (list: Array<{ id: string; total?: number }>): string =>
-			list
-				.slice(0, 12)
-				.map((f) => f.id)
-				.join(" ") + ((list[0]?.total ?? list.length) > 12 ? " …" : "");
-		lines.push(
-			"WHAT NEEDS DOING:",
-			`  ${back[0]?.total ?? 0} of your family's facts were returned by a reviewer and need correcting: ${show(back)}`,
-			`  ${judged.length} of your family's books were reviewed and need work: ${judged.map((b) => `${b.id} (${b.d.result})`).join(" ")}`,
-			`  ${toReview[0]?.total ?? 0} proposed facts await review (start a fresh reviewer agent now; any family may review): ${show(toReview)}`,
-			`  ${flagged.length} books have chapters that need revision: ${show(flagged)}`,
-			`  ${stale[0]?.total ?? 0} facts are past their review date: ${show(stale)}`,
-			`  ${arrivals.results.length} arrivals from subscriptions are unread: ${arrivals.results.map((a) => a.id).join(" ")}`,
-		);
-		if (paused.results.length) lines.push(`  ${paused.results.length} subscriptions stopped loading and were paused: ${show(paused.results)}`);
-		const bare = await env.DB.prepare(
-			"SELECT id, count(*) OVER() AS total FROM media WHERE description = '' AND NOT EXISTS (SELECT 1 FROM media_text t WHERE t.id = media.id) ORDER BY id LIMIT 12",
-		).all<{
-			id: string;
-			total: number;
-		}>();
-		if (bare.results.length)
-			lines.push(
-				`  ${bare.results[0]!.total} media have no description, so search finds them only by title (read each, then describe it with media): ${show(bare.results)}`,
-			);
-	}
+	lines.push(...work);
 	await logEvent(env, lane, "brief", lane.name, {});
 	lines.push("", HANDBOOK["brief.md"] ?? "");
 	return lines.join("\n");
+}
+
+async function whatNeedsDoing(env: Env, lane: Lane): Promise<string[]> {
+	const hasReturn =
+		"EXISTS (SELECT 1 FROM json_each(facts.data,'$.verdicts') v WHERE json_extract(v.value,'$.verdict') NOT IN ('supported','could_not_check'))";
+	const some = (sql: string, ...binds: string[]) =>
+		env.DB.prepare(sql)
+			.bind(...binds)
+			.all<{ id: string; total: number }>()
+			.then((found) => found.results);
+	const [toReview, back, stale, filed, arrivals, paused, bare] = await Promise.all([
+		some(`SELECT id,count(*) OVER() AS total FROM facts WHERE status='proposed' AND NOT ${hasReturn} ORDER BY id LIMIT 12`),
+		some(`SELECT id,count(*) OVER() AS total FROM facts WHERE status='proposed' AND family=? AND ${hasReturn} ORDER BY id LIMIT 12`, lane.family),
+		some("SELECT id,count(*) OVER() AS total FROM facts WHERE status IN ('checked','contested') AND review_by<? ORDER BY id LIMIT 12", today()),
+		env.DB.prepare(
+			"SELECT id,family,kind,edition,json_object('needs_revision',json_extract(data,'$.needs_revision'),'closed',json_extract(data,'$.closed') IS NOT NULL,'result',json_extract(data,'$.result.result'),'reviewed',json_extract(data,'$.result.edition')) AS summary FROM books WHERE folded_into IS NULL",
+		).all<{ id: string; family: string; kind: string; edition: number; summary: string }>(),
+		some(
+			"SELECT id, count(*) OVER() AS total FROM sources WHERE json_extract(data, '$.arrival') IS NOT NULL AND json_extract(data, '$.dismissed') IS NULL AND status = 'read' ORDER BY id DESC LIMIT 12",
+		),
+		some("SELECT id, count(*) OVER() AS total FROM subscriptions WHERE status = 'paused' AND misses >= 5 LIMIT 12"),
+		some(
+			"SELECT id, count(*) OVER() AS total FROM media WHERE description = '' AND NOT EXISTS (SELECT 1 FROM media_text t WHERE t.id = media.id) ORDER BY id LIMIT 12",
+		),
+	]);
+	const books = filed.results.map((b) => ({
+		...b,
+		d: json<{ needs_revision?: BookData["needs_revision"]; closed?: number; result?: string; reviewed?: number }>(b.summary, {}),
+	}));
+	const flagged = books.filter((b) => b.d.needs_revision);
+	// A book returned by its reviewer needs work until its author revises it into a later edition.
+	const judged = books.filter(
+		(b) => b.family === lane.family && !b.d.closed && ["revise", "unreliable"].includes(b.d.result ?? "") && !((b.d.reviewed ?? b.edition) < b.edition),
+	);
+	const total = (list: Array<{ total?: number }>): number => list[0]?.total ?? list.length;
+	const show = (list: Array<{ id: string; total?: number }>): string =>
+		list
+			.slice(0, 12)
+			.map((f) => f.id)
+			.join(" ") + (total(list) > 12 ? " …" : "");
+	return [
+		"WHAT NEEDS DOING:",
+		`  ${total(back)} of your family's facts were returned by a reviewer and need correcting: ${show(back)}`,
+		`  ${judged.length} of your family's books were reviewed and need work: ${judged.map((b) => `${b.id} (${b.d.result})`).join(" ")}`,
+		`  ${total(toReview)} proposed facts await review (start a fresh reviewer agent now; any family may review): ${show(toReview)}`,
+		`  ${flagged.length} books have chapters that need revision: ${show(flagged)}`,
+		`  ${total(stale)} facts are past their review date: ${show(stale)}`,
+		`  ${total(arrivals)} arrivals from subscriptions are unread: ${show(arrivals)}`,
+		...(paused.length ? [`  ${total(paused)} subscriptions stopped loading and were paused: ${show(paused)}`] : []),
+		...(bare.length
+			? [`  ${total(bare)} media have no description, so search finds them only by title (read each, then describe it with media): ${show(bare)}`]
+			: []),
+	];
 }
 
 // --- read

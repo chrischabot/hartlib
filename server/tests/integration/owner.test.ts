@@ -72,7 +72,7 @@ test("a folder library is brought in whole, twice without doubling, and its plan
 
 	const live = await script("check-live.mjs", "--origin", local.origin, "--keys-file", local.keysFile).catch((error) => error);
 	expect(live.stdout).toMatch(
-		/^ok {3}it answers\nok {3}a stranger is refused\nFAIL search finds by meaning: .*\nok {3}a chapter and its evidence arrive quickly/,
+		/^ok {3}it answers\nok {3}a stranger is refused\nFAIL search finds by meaning: .*\nok {3}a search answers in good time: .*\nok {3}the brief names the tools there are: .*\nok {3}a chapter and its evidence arrive quickly/,
 	);
 	expect(live.code, "a local library has no index by meaning, and the check says so").toBe(1);
 });

@@ -18,7 +18,7 @@ export function plan(ctx) {
   const tree = (path, files, extra = {}) => ops.push({ kind: "tree", path, files, ...extra })
   const file = (path, content) => ops.push({ kind: "file", path, content })
   const merge = (path, edit, undo, mode) => ops.push({ kind: "json", path, edit, undo, mode })
-  const block = (path, style, body) => ops.push({ kind: "block", path, style, body })
+  const block = (path, style, body, opening) => ops.push({ kind: "block", path, style, body, opening })
   const sharedSkills = (root) => {
     for (const n of skillNames()) tree(join(root, "skills", n), skillFiles(n), { shared: true })
   }
@@ -69,7 +69,8 @@ export function plan(ctx) {
     for (const a of agents()) file(join(dir, "agents", `${a.name}.toml`), codexAgent(a))
     // Custom prompts are read from the Codex home only, never from a project.
     if (g) for (const p of prompts()) file(join(dir, "prompts", `hartlib-${p.name}.md`), command(p, "codex"))
-    block(g ? join(dir, "AGENTS.md") : P("AGENTS.md"), "md", ruleText())
+    // Every version of the rule has opened with these words. A section that does not was put in the user's own.
+    block(g ? join(dir, "AGENTS.md") : P("AGENTS.md"), "md", ruleText(), "Hartlib is the owner's research library")
     sharedSkills(agentsRoot)
     notes.push("Codex runs a new hook only after you trust it: open codex once and accept it under /hooks.")
     if (/^\[\[?hooks[.\]]/m.test(textOf(join(dir, "config.toml")) ?? ""))
@@ -110,7 +111,7 @@ export function plan(ctx) {
         g ? H(".cursor", "cli-config.json") : P(".cursor", "cli.json"),
         (o) => {
           const n = allow(rule)(o)
-          return { ...n, permissions: { deny: [], ...n.permissions } }
+          return n.permissions.deny ? n : { ...n, permissions: { deny: [], ...n.permissions } }
         },
         (o) => {
           const n = disallow(rule)(o)

@@ -56,10 +56,14 @@ A demonstration video shows what the maker chose to show. A product completing a
 
 Use this when he asks for pictures or files to be added to the library, or to a book.
 
-1. **Send.** `media` with action `upload` opens an address that takes any number of files for an hour. Give `collection` (the game, the product, the body of work) and any `tags` that hold for all of them. `read list:"media"` shows the collections already in use; join one before you start another. A file the library already holds keeps the id it has, so sending a folder twice does no harm.
+1. **Send.** `media` with action `upload` opens an address that takes any number of files for an hour. Give `collection` (the game, the product, the body of work) and any `tags` that hold for all of them. `read list:"media"` shows the collections already in use; join one before you start another. A file the library already holds keeps the id it has, so sending a folder twice does no harm, and what you send with it fills only what nobody has said yet. What you know of one file goes after its name in the address (`oven.png?title=...&describe=...&tags=oven,dawn`), which saves a second pass. Each reply carries the SHA-256 of what arrived: compare it with the file's own, and do not download files to check them. A reply that says the library is busy means send that file again.
 2. **Look.** `read` a picture's id and you are shown the picture. A document's id gives its text.
-3. **Describe.** `media` with action `update`: a `title` a person would look for it by, and `describe`, under the same rules as describing an image that is evidence. Search finds a picture only by what is said about it, so a picture without a description is as good as lost. Name who and what is shown when you know it from the owner or from his documents, and never guess a name. Then the setting, the materials, the colours, the light and the mood, since those are what someone looking for a reference remembers. `brief` lists what still has no description.
+3. **Describe.** `media` with action `update`: a `title` a person would look for it by, and `describe`, under the same rules as describing an image that is evidence. Search finds a picture only by what is said about it, so a picture without a description is as good as lost. Name who and what is shown when you know it from the owner or from his documents, and never guess a name. Then the setting, the materials, the colours, the light and the mood, since those are what someone looking for a reference remembers. `brief` lists what still has no description. `items` takes up to 50 in one call.
 4. **Put it on its pages.** See `hartlib-writing-books` for the two ways to do that.
+
+Where the library's repository is at hand and an owner's or researcher's key is in the keys file, `node server/scripts/upload-media.mjs --manifest files.json --out ids.json` does the first and third steps for hundreds of files: each entry has `path`, and any of `title`, `describe`, `tags`, `collection`, `book`, `chapter` and `caption`. It checks every file's SHA-256, and running it again sends only what is missing.
+
+Do not build a page, a gallery or a PDF to show the owner his files. The reading room does that: give him the address of the book or of the picture.
 
 To use the file itself, `read` its id: the reply has an address that gives the original for an hour.
 

@@ -8,6 +8,8 @@ node installer/hartlib.mjs install all --url https://hartlib.example.com/mcp
 
 That installs into the home directory. `install <harness>` does one, `--project DIR` installs into a project instead, `--dry-run` prints what would change, `uninstall` takes it all back, and `doctor` reports what is installed, whether each lane has a key and whether the server answers. Files that hold other things (your `settings.json`, `config.toml`, `mcp.json`) are merged into, never replaced, and copied to `<name>.hartlib-bak-<time>` before they change.
 
+Run `install all` again whenever the handbook changes. It keeps the address, lane, way to authenticate and `--no-allow` each harness was installed with, unless you name another (`--auth auto` returns to the default). A Hartlib section of `AGENTS.md` that you have rewritten, and skills of your own inside a plugin directory, stay as they are, and the report says so.
+
 ## What each harness gets
 
 | | Claude Code | Codex | Antigravity | Cursor | Pi | opencode |

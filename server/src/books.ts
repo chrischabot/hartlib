@@ -1,7 +1,8 @@
 // Books: reports and studies, each one volume revised one chapter at a time as editions. A correction is a
 // new edition of the book it corrects, never a book of its own.
 import { type Env, indexSemantic, indexText, json, type Lane, logEvent, need, nextId, refuse } from "./core";
-import { attachedTo, mediaLine, missingMedia } from "./media";
+import { attachedTo, missingMedia } from "./media";
+import { mediaLine } from "./media-find";
 import type { BookData } from "./records";
 import { chunks, embeds, footnotes, splitChapters, today } from "./text";
 

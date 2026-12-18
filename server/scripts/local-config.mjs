@@ -4,7 +4,7 @@
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { settings } from "./deployment.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Bindings Wrangler serves from this machine. Any other is refused, so a new one is thought about before it is used. */
@@ -24,8 +24,7 @@ const SETTINGS = new Set([
 ]);
 
 export function localConfig(text) {
-	const { config, error } = ts.parseConfigFileTextToJson("wrangler.jsonc", text);
-	if (error) throw new Error(`wrangler.jsonc: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+	const config = settings(text);
 	for (const key of DEPLOYED_ONLY) delete config[key];
 	for (const [key, value] of Object.entries(config)) {
 		if (!LOCAL.has(key) && !SETTINGS.has(key)) {

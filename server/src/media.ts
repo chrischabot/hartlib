@@ -1,10 +1,10 @@
 // Media: the owner's own pictures, documents, slides and recordings, kept beside the books they illustrate. A source is
 // evidence from somewhere else and answers for a fact; a media item is material, and answers to its title and description.
-import { type Env, eventOf, indexing, indexSemantic, json, type Lane, logEvent, need, nextId, refuse, unindexing, unindexSemantic } from "./core";
+import { type Env, eventOf, indexing, indexSemantic, json, type Lane, logEvent, need, nextId, Refusal, refuse, unindexing, unindexSemantic } from "./core";
 import { documentText, hasWords } from "./documents";
-import { kindOf, MEDIA_KINDS, type MediaKind, typeOf } from "./file-types";
+import { kindOf, type MediaKind, typeOf } from "./file-types";
 import { same, sign } from "./reader/auth";
-import { embeds, injected, now, parts, terms, untrusted } from "./text";
+import { embeds, injected, now, parts, untrusted } from "./text";
 
 export interface MediaRow {
 	id: string;
@@ -141,9 +141,27 @@ export async function keepMedia(
 	if (held) await env.BLOBS.delete(sent.blob_key);
 	// Read once the item is filed, so that a document too much for the Worker is kept even if reading it fails.
 	const { text, problem } = await finishMedia(env, row, ctx);
-	if (held) return { row, held, said: `${row.id} is this same file, already held as "${row.title}"` };
+	if (held) return { row, held, said: `${row.id} is this same file, already held as "${row.title}"${await fill(env, lane, row, about, ctx)}` };
 	const read = text ? `; ${text.length} characters of text can be searched` : "";
 	return { row, held, said: `${row.id} kept: "${row.title}" (${row.kind})${read}${problem ? `; ${problem}` : ""}` };
+}
+
+/** What was sent with a file already held goes where nothing was said of it before. What someone wrote is never replaced this way. */
+async function fill(env: Env, lane: Lane, row: MediaRow, about: About, ctx?: ExecutionContext): Promise<string> {
+	const named = row.title !== titleFrom(row.name);
+	const gaps: About = {
+		...(about.title && !named ? { title: about.title } : {}),
+		...(about.describe && !row.description ? { describe: about.describe } : {}),
+		...(about.collection && !row.collection ? { collection: about.collection } : {}),
+		...(about.tags?.length && !tagsOf(row).length ? { tags: about.tags } : {}),
+	};
+	const kept =
+		about.describe && row.description && about.describe.trim() !== row.description
+			? "; it keeps the description it has (change it with media, action update)"
+			: "";
+	if (!Object.keys(gaps).length) return kept;
+	await updateMedia(env, lane, row.id, gaps, ctx);
+	return `, and now has the ${Object.keys(gaps).join(", ").replace("describe", "description")} you sent${kept}`;
 }
 
 /** What is known of a file that has just arrived. */
@@ -242,6 +260,20 @@ export async function updateMedia(env: Env, lane: Lane, id: string, about: About
 	return `${id} updated: "${next.title}"`;
 }
 
+/** Many items in one call. Each is changed or refused on its own. */
+export async function updateMany(env: Env, lane: Lane, items: Array<About & { id: string }>, ctx?: ExecutionContext): Promise<string> {
+	const lines: string[] = [];
+	for (const { id, ...about } of items) {
+		try {
+			lines.push(await updateMedia(env, lane, id, about, ctx));
+		} catch (error) {
+			if (!(error instanceof Refusal)) throw error;
+			lines.push(`REFUSED (${id}): ${error.message}`);
+		}
+	}
+	return lines.join("\n");
+}
+
 // --- where an item is shown
 
 export interface Place {
@@ -321,110 +353,6 @@ export async function deleteMedia(env: Env, lane: Lane, id: string): Promise<str
 	].join("; ");
 }
 
-// --- finding
-
-export interface MediaFilter {
-	q?: string;
-	collection?: string;
-	kind?: string;
-	tag?: string;
-	limit?: number;
-	offset?: number;
-}
-
-/** Items that match a question, best first: by their words, then by part of a word, then by meaning where few were found. */
-async function matching(env: Env, query: string): Promise<string[]> {
-	const words = terms(query);
-	const found = new Set<string>();
-	const add = (rows: Array<{ ref: string }>): void => rows.forEach((row) => void found.add(row.ref));
-	const match = async (how: string) => {
-		const rows = await env.DB.prepare(
-			"SELECT ref FROM search_idx WHERE search_idx MATCH ? AND kind = 'media' ORDER BY bm25(search_idx, 0, 0, 0, 6.0, 1.0) LIMIT 300",
-		)
-			.bind(words.map((word) => `"${word}"`).join(how))
-			.all<{ ref: string }>();
-		add(rows.results);
-	};
-	if (words.length) await match(" AND ");
-	if (words.length > 1 && found.size < 8) await match(" OR ");
-	const plain = query.replace(/[%_]/g, " ").trim();
-	if (!found.size && plain) {
-		const rows = await env.DB.prepare("SELECT ref FROM search_idx WHERE kind = 'media' AND (ref = ? OR title LIKE ? OR body LIKE ?) LIMIT 300")
-			.bind(plain.toUpperCase(), `%${plain}%`, `%${plain}%`)
-			.all<{ ref: string }>();
-		add(rows.results);
-	}
-	if (found.size < 8 && env.SEARCH && plain) {
-		const near = await env.SEARCH.search({ query, ai_search_options: { retrieval: { retrieval_type: "hybrid", max_num_results: 20 } } }).catch(() => null);
-		add((near?.chunks ?? []).flatMap((chunk) => chunk.item.key.match(/^media-(M\d{4,})\.md$/)?.[1] ?? []).map((ref) => ({ ref })));
-	}
-	return [...found];
-}
-
-export async function findMedia(env: Env, filter: MediaFilter): Promise<{ rows: MediaRow[]; total: number }> {
-	const limit = Math.min(filter.limit ?? 100, 300);
-	const offset = filter.offset ?? 0;
-	const where = ["1 = 1"];
-	const binds: unknown[] = [];
-	if (filter.collection) {
-		where.push("collection = ? COLLATE NOCASE");
-		binds.push(filter.collection);
-	}
-	if (filter.kind) {
-		if (!(MEDIA_KINDS as readonly string[]).includes(filter.kind)) refuse(`kind is one of ${MEDIA_KINDS.join(", ")}`);
-		where.push("kind = ?");
-		binds.push(filter.kind);
-	}
-	if (filter.tag) {
-		where.push("EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?)");
-		binds.push(filter.tag.trim().toLowerCase());
-	}
-	if (filter.q?.trim()) {
-		const ids = await matching(env, filter.q);
-		where.push("id IN (SELECT value FROM json_each(?))");
-		binds.push(JSON.stringify(ids));
-		const place = new Map(ids.map((id, i) => [id, i]));
-		const rows = await env.DB.prepare(`SELECT * FROM media WHERE ${where.join(" AND ")}`)
-			.bind(...binds)
-			.all<MediaRow>();
-		const ranked = rows.results.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
-		return { rows: ranked.slice(offset, offset + limit), total: ranked.length };
-	}
-	const [rows, count] = await Promise.all([
-		env.DB.prepare(`SELECT * FROM media WHERE ${where.join(" AND ")} ORDER BY added DESC, id DESC LIMIT ? OFFSET ?`)
-			.bind(...binds, limit, offset)
-			.all<MediaRow>(),
-		env.DB.prepare(`SELECT COUNT(*) AS n FROM media WHERE ${where.join(" AND ")}`)
-			.bind(...binds)
-			.first<{ n: number }>(),
-	]);
-	return { rows: rows.results, total: count?.n ?? 0 };
-}
-
-export const collections = async (env: Env): Promise<Array<{ name: string; count: number }>> =>
-	(
-		await env.DB.prepare("SELECT collection AS name, COUNT(*) AS count FROM media WHERE collection != '' GROUP BY collection ORDER BY collection").all<{
-			name: string;
-			count: number;
-		}>()
-	).results;
-
-export function mediaLine(row: MediaRow): string {
-	const about = [row.kind, row.collection, tagsOf(row).join(", ")].filter(Boolean).join("; ");
-	return `${row.id} [${about}] ${row.title}${row.description ? `: ${row.description.replace(/\s+/g, " ").slice(0, 140)}` : " (no description)"}`;
-}
-
-export async function listMedia(env: Env, filter: MediaFilter): Promise<string> {
-	const { rows, total } = await findMedia(env, filter);
-	const shelves = await collections(env);
-	const end = (filter.offset ?? 0) + rows.length;
-	return [
-		...rows.map(mediaLine),
-		`${rows.length} of ${total} shown${end < total ? `; pass offset:${end} for more` : ""}`,
-		...(shelves.length ? [`collections: ${shelves.map((shelf) => `${shelf.name} (${shelf.count})`).join(", ")}`] : []),
-	].join("\n");
-}
-
 // --- reading
 
 export const sizeOf = (bytes: number): string => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
@@ -452,6 +380,7 @@ export async function readMedia(env: Env, lane: Lane, id: string, offset = 0): P
 		[row.kind, row.width && row.height ? `${row.width} x ${row.height}` : "", sizeOf(row.size), row.name, `added ${row.added.slice(0, 10)} by ${row.lane}`]
 			.filter(Boolean)
 			.join(", "),
+		`sha256: ${row.sha256}`,
 		...(row.collection ? [`collection: ${row.collection}`] : []),
 		...(tagsOf(row).length ? [`tags: ${tagsOf(row).join(", ")}`] : []),
 		row.description

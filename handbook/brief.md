@@ -15,6 +15,14 @@ This is the fixed part of what `brief` returns. The live part (status line, your
 9. **Leave the notebook in order** for the next researcher.
 10. **Leave nothing waiting.** The owner does not track open requests. Do every part of the work you can start yourself, reviews included, before you answer.
 
+## The owner's own reference works
+
+A game bible, a design handbook or an illustrated guide is a book here, with the owner's files shown in it.
+
+1. `media` action `upload` gives an address for any number of files. Send what you know of each file with it: its title, what it shows, its tags.
+2. `file` the book, and place each picture where the words need it with a line of its own, `![caption](M0001)`. Attach what is only for reference with `media` action `attach`.
+3. Give the person the book's address in the reading room. It has the contents, search, a gallery and full-size pictures, on a phone too, so there is no reader, site or PDF to build.
+
 ## The rules of evidence, in ten lines
 
 - A fact is one checkable statement that reads correctly on its own.

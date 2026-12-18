@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process"
 import { lstatSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { check, data, H, list, PROJECT, put, REPO, run, SEED, same, text } from "./support.mjs"
+import { check, data, H, LIBRARY, list, PROJECT, put, REPO, run, SEED, same, snapshot, text } from "./support.mjs"
 
 // ---------- lanes and ways to authenticate ----------
 export function lanesAndAuth() {
@@ -43,11 +43,55 @@ export function lanesAndAuth() {
   check("a mode the harness lacks is refused", run(["install", "claude", "--auth", "env"]).code !== 0 && run(["install", "agy", "--auth", "helper"]).code !== 0)
   check("--auth inline is refused in a project", run(["install", "cursor", "--auth", "inline", "--project", PROJECT]).code !== 0 && list(PROJECT).length === 0)
   check(
-    "install all restores the defaults",
-    run(["install", "all"]).code === 0 &&
+    "--auth auto restores the defaults",
+    run(["install", "all", "--auth", "auto"]).code === 0 &&
+      run(["install", "codex", "--lane", "codex"]).code === 0 &&
       text(H(".codex", "config.toml")).includes('--lane codex"') &&
       !("headers" in data(H(".cursor", "mcp.json")).mcpServers.hartlib),
   )
+}
+
+// ---------- installing again to bring the handbook up to date ----------
+export function keptChoices() {
+  const elsewhere = "https://library.elsewhere.test/mcp"
+  const unnamed = { HARTLIB_URL: "" }
+  const cursor = H(".cursor", "mcp.json")
+  const codex = H(".codex", "config.toml")
+  run(["install", "cursor", "--auth", "inline", "--url", elsewhere])
+  run(["install", "codex", "--lane", "codex-2", "--url", elsewhere, "--no-allow"])
+  const before = snapshot(H())
+  const again = run(["install", "all"], unnamed)
+  check("installing again keeps each harness's address, lane, key and approval", again.code === 0 && same(snapshot(H()), before), again.out)
+  check(
+    "so an agent is not sent to another library",
+    data(cursor).mcpServers.hartlib.url === elsewhere &&
+      text(codex).includes(elsewhere) &&
+      text(codex).includes("--lane codex-2") &&
+      !text(codex).includes("default_tools"),
+  )
+  const asked = run(["doctor", "cursor"], unnamed)
+  check("doctor asks the library the harness uses", asked.out.includes(`server: ${elsewhere}`), asked.out)
+  const lost = run(["install", "cursor", "--project", PROJECT], unnamed)
+  check(
+    "a first install says that it needs the library's address",
+    lost.code !== 0 && lost.out.includes("say where your library is") && list(PROJECT).length === 0,
+    lost.out,
+  )
+  run(["uninstall", "codex"])
+  run(["install", "all", "--auth", "auto"], { HARTLIB_URL: LIBRARY })
+
+  const agents = H(".codex", "AGENTS.md")
+  const whole = text(agents)
+  const mine = whole.replace(/(>>> hartlib >>> -->\n)[\s\S]*(\n<!-- <<<)/, "$1For library work, call brief first.$2")
+  put(agents, mine)
+  const kept = run(["install", "codex"])
+  check(
+    "a rule put in the user's own words is kept, and said to be",
+    kept.code === 0 && text(agents) === mine && kept.out.includes("in your own words"),
+    kept.out,
+  )
+  put(agents, whole.replace("the following applies", "this applied"))
+  check("an older wording of ours is brought up to date", run(["install", "codex"]).code === 0 && text(agents) === whole)
 }
 
 // ---------- files it must not overwrite ----------
@@ -69,6 +113,33 @@ export function keptFiles() {
   const c = run(["install", "codex"])
   check("a hartlib server the installer did not write is refused", c.code !== 0 && text(toml).includes("somewhere.else"), c.out)
   put(toml, whole)
+
+  // Another tool may have added its own hook after ours. Moving ours would change what Codex was told to trust.
+  const hooks = H(".codex", "hooks.json")
+  const held = data(hooks)
+  held.hooks.SessionStart.push({ hooks: [{ type: "command", command: "echo later" }] })
+  put(hooks, held)
+  check("our hook keeps its place among others", run(["install", "codex"]).code === 0 && same(data(hooks), held))
+  held.hooks.SessionStart.pop()
+  put(hooks, held)
+
+  const own = H(".claude", "skills", "hartlib", "skills", "hartlib-mine")
+  put(join(own, "SKILL.md"), "Mine.")
+  put(H(".claude", "skills", "hartlib", "commands", "gone.md"), "Dropped from the handbook.")
+  const o = run(["install", "claude"])
+  check(
+    "a skill of the user's own among ours is kept, and what we no longer ship is not",
+    text(join(own, "SKILL.md")) === "Mine." && !list(H(".claude", "skills", "hartlib", "commands")).includes("gone.md") && o.out.includes("hartlib-mine"),
+    o.out,
+  )
+  const away = run(["uninstall", "claude"])
+  check(
+    "and outlives an uninstall",
+    away.code === 0 && text(join(own, "SKILL.md")) === "Mine." && same(list(H(".claude", "skills", "hartlib")), ["skills"]) && away.out.includes("kept"),
+    away.out,
+  )
+  rmSync(own, { recursive: true })
+  run(["install", "claude"])
 
   // The handbook says to link skills by hand until the server serves them; such a link must stay a link.
   const linked = H(".agents", "skills", "hartlib-keeping")

@@ -9,7 +9,7 @@ import { type Env, json } from "../core";
 import { type FactRow, returned } from "../facts";
 import type { BookData, Evidence, FactData } from "../records";
 import { type SourceRow, sourceText } from "../sources";
-import { now } from "../text";
+import { matchOf, now, phrases, RANKED, terms } from "../text";
 import { preview, renderChapter } from "./markdown";
 import { mediaIn } from "./media";
 
@@ -435,12 +435,10 @@ export async function excerpt(env: Env, id: string, quote: string): Promise<Exce
 
 // --- search
 
-const STOP = new Set(["the", "and", "for", "with", "that", "this", "from", "are", "how", "what", "does", "into"]);
-
 export async function search(env: Env, query: string): Promise<SearchHit[]> {
-	const words = (query.match(/"[^"]+"|\S+/g) ?? [])
-		.map((t) => t.replace(/["()*:^]/g, "").trim())
-		.filter((t) => [...t].length >= 3 && !STOP.has(t.toLowerCase()));
+	const words = terms(query);
+	const every = matchOf(phrases(query), "AND");
+	const some = matchOf(words, "OR");
 	type Row = { ref: string; part: string; snip: string; title: string; whole: string | null; wholeTitle: string | null };
 	let rows: Row[] = [];
 	const first = words[0] ?? query.trim();
@@ -449,14 +447,14 @@ export async function search(env: Env, query: string): Promise<SearchHit[]> {
 	if (words.length) {
 		try {
 			rows = (
-				await env.DB.prepare(`${sql("search_idx MATCH ?")} ORDER BY bm25(search_idx, 0, 0, 0, 6.0, 1.0) LIMIT 60`)
-					.bind(first, words.map((w) => `"${w}"`).join(" AND "))
+				await env.DB.prepare(`${sql(`search_idx MATCH ? AND ${RANKED}`)} ORDER BY s.rank LIMIT 60`)
+					.bind(first, every)
 					.all<Row>()
 			).results;
-			if (rows.length < 5 && words.length > 1) {
+			if (rows.length < 5 && some !== every) {
 				const more = (
-					await env.DB.prepare(`${sql("search_idx MATCH ?")} ORDER BY bm25(search_idx, 0, 0, 0, 6.0, 1.0) LIMIT 30`)
-						.bind(first, words.map((w) => `"${w}"`).join(" OR "))
+					await env.DB.prepare(`${sql(`search_idx MATCH ? AND ${RANKED}`)} ORDER BY s.rank LIMIT 30`)
+						.bind(first, some)
 						.all<Row>()
 				).results;
 				rows.push(...more.filter((m) => !rows.some((r) => r.ref === m.ref && r.part === m.part)));

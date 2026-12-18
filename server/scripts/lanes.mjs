@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { configFile } from "./deployment.mjs";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -84,7 +85,7 @@ const persist = local && flag("--persist-to") ? ["--persist-to", flag("--persist
 // Sent as a command, not a file: Wrangler's remote file import waits on a job that does not always report back.
 execFileSync(
 	join(here, "node_modules/.bin/wrangler"),
-	["d1", "execute", "hartlib", local ? "--local" : "--remote", ...persist, "--yes", "--command", statements.join(" ")],
+	["d1", "execute", "hartlib", ...(local ? ["--local", ...persist] : ["--remote", "--config", configFile]), "--yes", "--command", statements.join(" ")],
 	{
 		cwd: here,
 		stdio: ["ignore", "ignore", "inherit"],

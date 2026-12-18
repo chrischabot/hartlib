@@ -6,7 +6,7 @@
 
 import { rmSync } from "node:fs"
 import { build } from "./test/build.mjs"
-import { keptFiles, lanesAndAuth, opencodeForms } from "./test/configs.mjs"
+import { keptChoices, keptFiles, lanesAndAuth, opencodeForms } from "./test/configs.mjs"
 import { dryRun, installHome } from "./test/install.mjs"
 import { projectInstall } from "./test/project.mjs"
 import { doctor, installTwice } from "./test/rerun.mjs"
@@ -20,6 +20,7 @@ await installedScripts()
 installTwice()
 doctor()
 lanesAndAuth()
+keptChoices()
 keptFiles()
 uninstall()
 projectInstall()

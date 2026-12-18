@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { localConfig } from "../../scripts/local-config.mjs";
 import { HANDBOOK } from "../../src/handbook.gen";
 import { CSS } from "../../src/reader/assets.gen";
+import { TOOLS } from "../../src/views";
 
 const repo = join(import.meta.dirname, "../../..");
 const skills = readdirSync(join(repo, "handbook/skills")).filter((name) => name.startsWith("hartlib-"));
@@ -46,6 +47,11 @@ test("the counts in the README files are true", () => {
 			expect(words.indexOf(number!.toLowerCase()) + 10, `${file} says "${claim}"`).toBe(actual);
 		}
 	}
+});
+
+test("the brief names every tool there is, for an agent whose client holds an older list", () => {
+	const tools = Object.keys(JSON.parse(readFileSync(join(repo, "server/tests/golden/__snapshots__/tools.json"), "utf8")));
+	expect([...TOOLS].sort()).toEqual(tools.sort());
 });
 
 test("a local run is given no binding that reaches the deployed library", () => {

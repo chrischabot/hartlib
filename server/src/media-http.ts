@@ -1,7 +1,7 @@
 // Media over HTTP: files coming in, one per request, and files and pictures going out.
 import { attach } from "./attachments";
 import { chapterAt } from "./books";
-import { type Env, json, type Lane, laneNamed, need, nextId, Refusal } from "./core";
+import { type Env, isBusy, json, type Lane, laneNamed, need, nextId, Refusal } from "./core";
 import { isPlainText, PDF } from "./file-types";
 import { type About, getMedia, keepMedia, linkOpens, type MediaRow, opensTo } from "./media";
 import { type PictureSize, picture } from "./pictures";
@@ -26,11 +26,13 @@ export async function openUpload(env: Env, lane: Lane, about: Intake["media"]): 
 		.run();
 	const address = `${env.ORIGIN}/upload/${token}/`;
 	return [
-		"Send any number of files here for an hour, up to 95 MB each. curl puts the file's name after the last slash.",
+		"Send any number of files here for an hour, up to 95 MB each, a few at a time. curl puts the file's name after the last slash.",
 		`  curl -sS --retry 5 -T FILE "${address}"`,
 		`  for f in FOLDER/*; do curl -sS --retry 5 -T "$f" "${address}"; done`,
-		"Each reply gives the file's id. A file the library already holds keeps the id it has.",
-		"Then read each picture's id to look at it, and describe it with media, action update: search finds a picture only by what is said about it.",
+		"What you already know of one file goes with it, after its name: title, describe, tags (separated by commas), collection, book, chapter and caption.",
+		`  curl -sS --retry 5 -T oven.png "${address}oven.png?title=Bread%20oven&describe=A%20brick%20oven%20at%20dawn&tags=oven,dawn"`,
+		"Each reply gives the file's id and the SHA-256 of what arrived: compare that with shasum -a 256, and there is no need to fetch the file back. A file the library already holds keeps the id it has.",
+		"Search finds a picture only by what is said about it. Read the id of each one sent without a description to look at it, then describe them with media, action update: items takes 50 at once.",
 	].join("\n");
 }
 
@@ -88,16 +90,13 @@ const fileName = (name: string): string =>
 		.trim()
 		.slice(-200);
 
-/** What D1 says when it has more to do than it can, or was restarted for that reason. It passes in seconds. */
-const BUSY = /overloaded|CPU time limit|was reset|reset because|connection lost|too many requests/i;
-
 /** A fault while a file is on its way is answered in words, because whoever sent it has to know whether to send it again. */
 export async function mediaRoutes(...args: Parameters<typeof route>): Promise<Response | null> {
 	try {
 		return await route(...args);
 	} catch (error) {
 		console.error("media", error);
-		const busy = BUSY.test(String(error));
+		const busy = isBusy(error);
 		const reply = text(
 			`${busy ? "The library is busy." : "The library could not finish this."} Send it again${busy ? " in a few seconds" : ""}: a file that did arrive is not doubled, and what was left undone is completed.`,
 			busy ? 503 : 500,
@@ -105,6 +104,20 @@ export async function mediaRoutes(...args: Parameters<typeof route>): Promise<Re
 		if (busy) reply.headers.set("Retry-After", "3");
 		return reply;
 	}
+}
+
+/** What an address says of the file sent to it. */
+function saidOf(url: URL): Intake["media"] {
+	const said = (key: string): string | undefined => url.searchParams.get(key) || undefined;
+	return {
+		title: said("title"),
+		describe: said("describe"),
+		collection: said("collection"),
+		tags: said("tags")?.split(","),
+		book: said("book"),
+		chapter: said("chapter"),
+		caption: said("caption"),
+	};
 }
 
 async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL, laneOf: () => Promise<Lane | null>): Promise<Response | null> {
@@ -127,8 +140,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL
 			return text("The file's name is not written as an address allows.", 400);
 		}
 		if (!name) return text("Put the file's name at the end of the address.", 400);
-		const result = await receive(request, env, ctx, lane, name, intake);
-		return result instanceof Response ? result : text(result.said, result.held ? 200 : 201);
+		// What is said of one file stands before what was said of them all, and its tags beside theirs.
+		const own = Object.fromEntries(Object.entries(saidOf(url)).filter(([, value]) => value !== undefined)) as Intake["media"];
+		const result = await receive(request, env, ctx, lane, name, { ...intake, ...own, tags: [...(intake.tags ?? []), ...(own.tags ?? [])] });
+		return result instanceof Response ? result : text(`${result.said}; sha256 ${result.row.sha256}`, result.held ? 200 : 201);
 	}
 
 	// The reading room and the owner's script send a file with what is known about it in the address.
@@ -137,20 +152,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL
 		if (origin && origin !== env.ORIGIN && origin !== url.origin) return text("Another site cannot add files.", 403);
 		const lane = await laneOf();
 		if (!lane) return text("A researcher's key is needed.", 401);
-		const said = (key: string): string | undefined => url.searchParams.get(key) || undefined;
-		const name = fileName(said("name") ?? "");
+		const name = fileName(url.searchParams.get("name") ?? "");
 		if (!name) return text("name is needed: the file's own name.", 400);
-		const result = await receive(request, env, ctx, lane, name, {
-			title: said("title"),
-			describe: said("describe"),
-			collection: said("collection"),
-			tags: said("tags")?.split(","),
-			book: said("book"),
-			chapter: said("chapter"),
-		});
+		const result = await receive(request, env, ctx, lane, name, saidOf(url));
 		return result instanceof Response
 			? result
-			: Response.json({ id: result.row.id, held: result.held, said: result.said }, { status: result.held ? 200 : 201 });
+			: Response.json({ id: result.row.id, held: result.held, sha256: result.row.sha256, said: result.said }, { status: result.held ? 200 : 201 });
 	}
 
 	const wanted = url.pathname.match(/^\/media\/(M\d{4,})\/(file|small|large)$/);

@@ -105,6 +105,8 @@ export interface MediaPage {
 	items: MediaItem[];
 	total: number;
 	collections: Array<{ name: string; count: number }>;
+	/** Those in use in the collection being looked at. */
+	tags: Array<{ name: string; count: number }>;
 }
 
 /** One item opened: everything known about it, and where it is shown. */
@@ -175,6 +177,10 @@ export interface MediaRef {
 	/** Only this collection, and only this kind of file. Empty for all. */
 	in: string;
 	type: string;
+	/** Only what carries this tag. */
+	tag?: string;
+	/** "title" for the order of titles. Without it the newest come first. */
+	by?: string;
 }
 
 export interface Route {

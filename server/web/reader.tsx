@@ -5,7 +5,7 @@ import { Gallery, type Plate } from "./attached";
 import { longDate } from "./format";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clip, Link } from "./icons";
 import { itemRoute } from "./media";
-import { Nav, useNav } from "./nav";
+import { follow, Nav, plain, useNav } from "./nav";
 import { routeHref } from "./route";
 import type { Book, BookSummary, Chapter, MediaItem, Route } from "./types";
 
@@ -58,25 +58,22 @@ export const Reader = memo(function Reader({ route, book, summary, chapter, back
 		);
 	};
 
-	/** One handler for what is pressed in the page: a note, a book's id, a picture or a file. */
-	const follow = (event: MouseEvent<HTMLElement>): void => {
+	/** One handler for what is pressed in the page: a note, a picture, a file, or a link to another page. */
+	const press = (event: MouseEvent<HTMLElement>): void => {
 		const target = event.target as HTMLElement;
 		const noted = target.closest<HTMLElement>("button[data-f]");
 		if (noted) onNote(noted.dataset.f!.split(" "), noted);
-		const link = target.closest<HTMLAnchorElement>("a.ref, a[data-m]");
-		if (!link || event.button !== 0 || event.metaKey || event.ctrlKey) return;
+		follow(event, nav);
+		const link = target.closest<HTMLAnchorElement>("a[data-m]");
+		if (!link || event.defaultPrevented || !plain(event)) return;
 		event.preventDefault();
-		const media = link.dataset.m;
-		if (!media) {
-			const id = link.getAttribute("href")!.slice(3);
-			nav.go({ list: { kind: "book", id }, book: id });
-		} else if (link.querySelector("img")) {
+		if (link.querySelector("img")) {
 			const shown = [...event.currentTarget.querySelectorAll<HTMLAnchorElement>("a[data-m]")].filter((a) => a.querySelector("img"));
 			onPlates(
 				shown.map((a) => ({ id: a.dataset.m!, caption: a.dataset.c ?? a.querySelector("img")!.alt })),
 				shown.indexOf(link),
 			);
-		} else nav.go(itemRoute(media));
+		} else nav.go(itemRoute(link.dataset.m!));
 	};
 
 	const titleOfBook = summary?.short ?? book?.title ?? "";
@@ -129,7 +126,7 @@ export const Reader = memo(function Reader({ route, book, summary, chapter, back
 			<div className="reader-scroll" ref={scroller} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 24)}>
 				{book && chapter ? (
 					// biome-ignore lint/a11y/useKeyWithClickEvents: clicks are delegated from the real buttons and links inside, which turn keys into clicks themselves.
-					<article className="chapter" key={`${book.id}/${chapter.key}`} onClick={follow}>
+					<article className="chapter" key={`${book.id}/${chapter.key}`} onClick={press}>
 						<p className="chapter-book">
 							{route.list.kind === "book" ? <span>{titleOfBook}</span> : <Nav to={{ list: { kind: "book", id: book.id }, book: book.id }}>{titleOfBook}</Nav>}
 							{chapter.part ? (

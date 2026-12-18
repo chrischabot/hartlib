@@ -33,8 +33,9 @@ function figure(item: Shown | undefined, caption: string, ctx: Ctx): string {
 		const size = item.width && item.height ? ` width="${item.width}" height="${item.height}"` : "";
 		return `<figure class="plate"><a href="/media/${item.id}" data-m="${item.id}"><img src="/media/${item.id}/large" alt="${name}"${size} loading="lazy" decoding="async"></a>${said}</figure>`;
 	}
+	// A moment in, because a recording often opens on black.
 	if (item.kind === "video")
-		return `<figure class="plate"><video src="${file}" aria-label="${name}" controls preload="metadata" playsinline></video>${said}</figure>`;
+		return `<figure class="plate"><video src="${file}#t=0.1" aria-label="${name}" controls preload="metadata" playsinline></video>${said}</figure>`;
 	if (item.kind === "audio") return `<figure class="plate"><audio src="${file}" aria-label="${name}" controls preload="none"></audio>${said}</figure>`;
 	return `<p class="file"><a href="/media/${item.id}" data-m="${item.id}">${name}</a></p>`;
 }
@@ -230,6 +231,8 @@ export function preview(source: string, length = 220): string {
 		.replace(/^\s*\|.*$/gm, " ")
 		.replace(/^#{1,6}\s+/gm, "")
 		.replace(NOTE_RUN, "")
+		// A line of links to other pages says nothing of this one.
+		.replace(/^(?:[\s·|•,/–—-]*\[[^\]]+\]\([^)]+\))+[\s·|•,/–—-]*$/gm, " ")
 		.replace(/^\s*!\[[^\]]*\]\([^)]+\)\s*$/gm, " ")
 		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 		.replace(/^\s*>\s?/gm, "")

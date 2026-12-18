@@ -1,4 +1,4 @@
-Hartlib is the owner's research library, connected over MCP as the server `hartlib`. When work in this session involves research, a product or market question, or the library itself, the following applies; in any other session, ignore it.
+Hartlib is the owner's research library, connected over MCP as the server `hartlib`. When work in this session involves research, a product or market question, an illustrated reference such as a game bible, or the library itself, the following applies; in any other session, ignore it.
 
 {{STANCE}}
 

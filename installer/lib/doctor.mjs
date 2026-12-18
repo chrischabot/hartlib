@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
-import { AUTH, BINARY, VERSION } from "./base.mjs"
+import { AUTH, BINARY, ENDPOINT, VERSION } from "./base.mjs"
 import { installed } from "./commands.mjs"
 import { context, keysFile, laneKey } from "./context.mjs"
 import { textOf } from "./files.mjs"
@@ -32,7 +32,9 @@ const onPath = (name, env) => (env.PATH ?? "").split(delimiter).some((d) => d &&
 /** Reports on each harness; returns false only when something that is installed is broken. */
 export async function doctor(list, o, log) {
   let sound = true
-  const url = o.url
+  const scopesOf = (o) => (o.project ? [{ ...o }, { ...o, project: undefined }] : [o])
+  // The address asked about is the one the harnesses were given.
+  const url = o.url ?? list.flatMap((h) => scopesOf(o).map((s) => context(h, s).named)).find(Boolean) ?? ENDPOINT
   const open = await probe(url)
   log(
     open === undefined
@@ -45,8 +47,7 @@ export async function doctor(list, o, log) {
   if (existsSync(keys) && (statSync(keys).mode & 0o077) !== 0) log(`keys: ${keys} is readable by others; chmod 600 it`)
 
   for (const h of list) {
-    const scopes = o.project ? [{ ...o }, { ...o, project: undefined }] : [o]
-    const found = scopes.filter((s) => installed(h, s))
+    const found = scopesOf(o).filter((s) => installed(h, s))
     log(`${h}:${onPath(BINARY[h], o.env) ? "" : ` (${BINARY[h]} is not on PATH)`}`)
     if (!found.length) {
       log(`  not installed (node installer/hartlib.mjs install ${h})`)

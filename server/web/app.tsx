@@ -13,7 +13,7 @@ import { Reader } from "./reader";
 import { parseRoute, routeHref, slug } from "./route";
 import { Shelves } from "./shelves";
 import { useEdgeSwipe } from "./swipe";
-import type { Book, BookSummary, Boot, LatestItem, ListRef, Marks, Route, SearchHit, Shelf } from "./types";
+import type { Book, BookSummary, Boot, LatestItem, ListRef, Marks, MediaItem, Route, SearchHit, Shelf } from "./types";
 import type { Picked } from "./uploads";
 import { useMedia } from "./use-media";
 
@@ -294,6 +294,15 @@ export function App({ boot }: { boot: Boot }) {
 		(files: Picked[]) => addFiles(files, page ? { book: holder, chapter: page } : { collection }),
 		[addFiles, page, holder, collection],
 	);
+	/** The open item large, with the other pictures of its list on either side. */
+	const listed = media.found?.items;
+	const onLarge = useCallback(
+		(item: MediaItem): void => {
+			const pictures = listed?.some((other) => other.id === item.id) ? listed.filter((other) => other.picture) : [item];
+			setPlates({ plates: pictures.map(({ id, title }) => ({ id, caption: title })), start: pictures.findIndex((other) => other.id === item.id) });
+		},
+		[listed],
+	);
 	const onDetach = useCallback((id: string) => void setAttached(false, id, holder, page).then(changed, changed), [holder, page, changed]);
 
 	// --- keyboard: arrows move through the list, slash searches
@@ -373,6 +382,7 @@ export function App({ boot }: { boot: Boot }) {
 							collections={media.found?.collections.map((c) => c.name) ?? []}
 							scope={boot.scope}
 							onChanged={changed}
+							onLarge={onLarge}
 						/>
 					</>
 				) : (

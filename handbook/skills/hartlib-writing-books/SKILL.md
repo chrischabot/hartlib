@@ -85,6 +85,14 @@ The owner's pictures and documents are kept as media, with ids such as `M0001`; 
 
 A picture shows what something looks like. It does not carry a statement: whatever the reader has to know is also in the words, because agents and search read those first.
 
+## A reference work of the owner's own
+
+A game bible, a style guide or a design handbook records what he has decided and made. It is a book of kind `study` like any other, with an abstract, chapters that can be read alone, and its pictures in the text. Three things differ.
+
+- Its statements come from him and from his files, so they need no footnotes. Say in the preface which documents it was made from, and mark what is Intended or Open. Anything about other products or the world is still a fact with a footnote.
+- It is looked things up in. Give each character, place, creature or system its own heading, use a table for structured data (names, numbers, prices, statistics), and link chapters that refer to one another by their address in the reading room.
+- It is large. Past about thirty chapters make it a book in parts, such as Places, Characters and Systems: a revision then copies one part and not the whole, and each part opens quickly.
+
 ## Before you file
 
 Read the book once more against the sources you opened. For every footnote, ask whether the fact says what your sentence says. For every statement that something is absent, ask whether you looked where it would be. For every present-tense statement about the owner's product, ask whether someone saw it exist. Then run the mechanical check in `hartlib-prose` (`scripts/check.mjs --book`). If your host cannot run scripts, read the draft once against the "Patterns to cut" section of the book prompt.

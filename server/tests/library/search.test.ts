@@ -54,3 +54,20 @@ test("the index by meaning is rebuilt from the catalogue, page by page", async (
 	const { SEARCH: _absent, ...without } = it.env;
 	expect(await reindex(without, "fact", "", 2)).toMatchObject({ indexed: 0, error: "no semantic index is bound" });
 });
+
+test("a number too short for the index is held to the word before it", async () => {
+	const [wanted, other] = [await it.fact("Chapter 35 is set in the salt marsh."), await it.fact("Chapter 12 is set in the salt marsh, with 35 geese.")];
+	const reply = await search(it.env, claude, { query: "chapter 35", kinds: ["fact"] });
+	expect(reply.indexOf(wanted)).toBeGreaterThan(-1);
+	expect(reply.indexOf(wanted)).toBeLessThan(reply.indexOf(other));
+	expect(await search(it.env, claude, { query: "salt marsh, chapter 35?", kinds: ["fact"] })).toMatch(new RegExp(`^${wanted}`));
+	expect(await search(it.env, claude, { query: "35" }), "a number alone is found inside others, and the reply says so").toContain('"35" is too short');
+});
+
+test("an index by meaning that does not answer is not waited for", async () => {
+	const fact = await it.fact("Curlews probe the mud.");
+	const slow = { ...it.env, SEARCH: { ...it.search, search: () => new Promise<never>(() => undefined) } } as unknown as typeof it.env;
+	const reply = await search(slow, claude, { query: "Curlews probe" });
+	expect(reply).toContain(fact);
+	expect(reply).toContain("Partial search: semantic index unavailable");
+});

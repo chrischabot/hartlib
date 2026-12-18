@@ -176,12 +176,41 @@ const STOP = new Set(
 	),
 );
 
+/** A question's words and quoted phrases, without the marks around them. */
+const words = (query: string): string[] =>
+	(query.match(/"[^"]+"|\S+/g) ?? [])
+		.map((t) =>
+			t
+				.replace(/["()*:^]/g, "")
+				.replace(/[,;?!.]+$/, "")
+				.trim(),
+		)
+		.filter(Boolean);
+
 /** The words of a question the full-text index can match: three characters or more (its floor), without filler. */
 export function terms(query: string): string[] {
-	const all = (query.match(/"[^"]+"|\S+/g) ?? []).map((t) => t.replace(/["()*:^]/g, "").trim()).filter((t) => [...t].length >= 3);
+	const all = words(query).filter((t) => [...t].length >= 3);
 	const kept = all.filter((t) => !STOP.has(t.toLowerCase()));
 	return kept.length ? kept : all;
 }
+
+/** The same words as they must stand in a passage to match it exactly: a number too short for the index is held to the word before it, as in "chapter 35". */
+export function phrases(query: string): string[] {
+	const all = words(query);
+	const short = (t: string | undefined): boolean => t !== undefined && t.length < 3 && /\d/.test(t);
+	const joined: string[] = [];
+	for (const [i, word] of all.entries()) {
+		if (short(word)) continue;
+		joined.push(short(all[i + 1]) ? `${word} ${all[i + 1]}` : word);
+	}
+	const kept = joined.filter((t) => [...t].length >= 3 && !STOP.has(t.toLowerCase()));
+	return kept.length ? kept : terms(query);
+}
+
+/** A match for the full-text index: these words, each kept whole, joined with AND or OR. */
+export const matchOf = (words: string[], how: "AND" | "OR"): string => words.map((word) => `"${word}"`).join(` ${how} `);
+/** Best first, a title counting for more than a passage. Asked for as a rank, so that the index reads only the rows it returns. */
+export const RANKED = "rank MATCH 'bm25(0.0, 0.0, 0.0, 6.0, 1.0)'";
 
 /** Ids in chunks small enough for one statement's bound parameters. */
 export function chunks<T>(items: T[], size = 80): T[][] {

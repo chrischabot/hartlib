@@ -1,6 +1,6 @@
 // Media on a chapter's page: the pictures and files under its words, choosing what stands there, a picture seen large,
 // and files dropped anywhere in the window.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { loadMedia, setAttached } from "./api";
 import { ChevronLeft, ChevronRight, Close } from "./icons";
 import { FileButton, itemHref } from "./media";
@@ -134,18 +134,78 @@ export interface Plate {
 /** The pictures of a page, one at a time and as large as the window. */
 export function Lightbox({ plates, start, onClose }: { plates: Plate[]; start: number; onClose: () => void }) {
 	const [at, setAt] = useState(start);
+	/** Drawn near: how wide, and the point that was pressed, as a share of the picture's width and height. */
+	const [near, setNear] = useState<{ width: number; x: number; y: number } | null>(null);
+	const stage = useRef<HTMLDivElement>(null);
+	const touch = useRef<{ x: number; y: number } | null>(null);
 	const nav = useNav();
 	const plate = plates[at]!;
-	const step = (by: number): void => setAt((n) => (n + by + plates.length) % plates.length);
+	const step = (by: number): void => {
+		setNear(null);
+		setAt((n) => (n + by + plates.length) % plates.length);
+	};
+	const zoom = (x?: number, y?: number): void => {
+		const img = stage.current?.querySelector("img");
+		if (near || !img) {
+			setNear(null);
+			return;
+		}
+		const box = img.getBoundingClientRect();
+		const [across, down] = [img.naturalWidth || 4, img.naturalHeight || 3];
+		const scale = Math.min(box.width / across, box.height / down);
+		const part = (at: number | undefined, from: number, room: number, size: number): number =>
+			at === undefined || !size ? 0.5 : Math.min(1, Math.max(0, (at - from - (room - size) / 2) / size));
+		setNear({
+			width: Math.round(across * scale * 2.5),
+			x: part(x, box.left, box.width, across * scale),
+			y: part(y, box.top, box.height, down * scale),
+		});
+	};
+	// What was pressed stays in the middle of the window.
+	useLayoutEffect(() => {
+		const el = stage.current;
+		if (near && el) el.scrollTo(near.x * el.scrollWidth - el.clientWidth / 2, near.y * el.scrollHeight - el.clientHeight / 2);
+	}, [near]);
+	const large = `/media/${plate.id}/large`;
 	return (
 		<Dialog className="lightbox" label={plate.caption} onClose={onClose}>
 			<figure
 				onKeyDown={(event) => {
 					if (event.key === "ArrowRight") step(1);
 					if (event.key === "ArrowLeft") step(-1);
+					if (event.key === "+" || event.key === "-") zoom();
 				}}
 			>
-				<img key={plate.id} src={`/media/${plate.id}/large`} alt={plate.caption} />
+				{/* biome-ignore lint/a11y/useKeyWithClickEvents: + and - do the same from the keyboard. */}
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: as above. */}
+				<div
+					className="stage"
+					ref={stage}
+					data-near={near ? "" : undefined}
+					onClick={(event) => zoom(event.clientX, event.clientY)}
+					onTouchStart={(event) => {
+						const finger = event.touches.length === 1 && !near ? event.touches[0] : null;
+						touch.current = finger ? { x: finger.clientX, y: finger.clientY } : null;
+					}}
+					onTouchEnd={(event) => {
+						const [from, to] = [touch.current, event.changedTouches[0]];
+						touch.current = null;
+						if (!from || !to || (window.visualViewport?.scale ?? 1) > 1.05) return;
+						const [dx, dy] = [to.clientX - from.x, to.clientY - from.y];
+						if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy) && plates.length > 1) step(dx < 0 ? 1 : -1);
+					}}
+				>
+					<img
+						key={plate.id}
+						// Near, it is the file itself. The smaller copy stands in for a type the browser does not draw.
+						src={near ? `/media/${plate.id}/file` : large}
+						alt={plate.caption}
+						style={near ? { width: near.width } : undefined}
+						onError={(event) => {
+							if (!event.currentTarget.src.endsWith(large)) event.currentTarget.src = large;
+						}}
+					/>
+				</div>
 				<figcaption>
 					{plates.length > 1 ? (
 						<button type="button" className="icon-button" aria-label="Previous picture" onClick={() => step(-1)}>

@@ -1,7 +1,7 @@
 // Links that move within the app without reloading it, while remaining real links: they work before the
 // script arrives, open in a new tab with a modifier, and read correctly to assistive technology.
 import { createContext, type MouseEvent, type ReactNode, useContext } from "react";
-import { routeHref } from "./route";
+import { parseRoute, routeHref } from "./route";
 import type { Route } from "./types";
 
 export interface Navigator {
@@ -13,7 +13,16 @@ export interface Navigator {
 export const NavContext = createContext<Navigator>({ go: () => {}, back: () => {}, prefetch: () => {} });
 export const useNav = (): Navigator => useContext(NavContext);
 
-const plain = (event: MouseEvent): boolean => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+/** Follows a link written in a page's own text when it leads to another place in the library. Any other is the browser's. */
+export function follow(event: MouseEvent, nav: Navigator): void {
+	const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('.prose a[href^="/"]:not([data-m])');
+	const to = link && plain(event) ? parseRoute(link.pathname, link.search) : null;
+	if (!to) return;
+	event.preventDefault();
+	nav.go(to);
+}
+
+export const plain = (event: MouseEvent): boolean => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 export function Nav({
 	to,

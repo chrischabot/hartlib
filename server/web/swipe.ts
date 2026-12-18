@@ -14,7 +14,7 @@ export function useEdgeSwipe(app: RefObject<HTMLDivElement | null>, back: () => 
 		let drag: { id: number; x: number; y: number; t: number; v: number; dx: number; on: boolean; pane: HTMLElement; under: HTMLElement } | null = null;
 
 		const down = (e: PointerEvent): void => {
-			if (e.pointerType !== "touch" || e.clientX > 24 || !matchMedia("(max-width: 759px)").matches) return;
+			if (e.pointerType !== "touch" || e.clientX > 24 || (e.target as Element).closest?.("dialog") || !matchMedia("(max-width: 759px)").matches) return;
 			const depth = Number(root.dataset.depth);
 			if (!depth) return;
 			const pane = root.querySelector<HTMLElement>(depth === 2 ? ".reader" : ".list");

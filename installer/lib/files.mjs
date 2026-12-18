@@ -3,9 +3,9 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { Refusal } from "./base.mjs"
-import { isObject, withBlock, withoutBlock } from "./edits.mjs"
+import { blockIn, isObject, withBlock, withoutBlock } from "./edits.mjs"
 import { json } from "./render.mjs"
-import { walk } from "./sources.mjs"
+import { skillNames, walk } from "./sources.mjs"
 
 export const exists = (p) => {
   try {
@@ -65,20 +65,30 @@ function filesUnder(dir) {
   return existsSync(dir) && statSync(dir).isDirectory() ? [...walk(dir).keys()] : []
 }
 
-/** What one operation would do, and (unless dry) doing it. Returns a line for the report, or nothing if unchanged. */
+/** Skills inside a directory of ours that the handbook does not have: the user's own, or one the handbook has since dropped. */
+const strangers = (op) => {
+  const named = new Set(skillNames())
+  return [...new Set(filesUnder(op.path).map((rel) => rel.match(/^skills[\\/]([^\\/]+)[\\/]/)?.[1]))].filter((name) => name && !named.has(name))
+}
+const keptSkills = (op, names) =>
+  `kept    ${names.map((name) => join(op.path, "skills", name)).join(", ")} (not from the handbook; delete by hand what you do not want)`
+
+/** What one operation would do, and (unless dry) doing it. Returns a line or two for the report, or nothing if unchanged. */
 export function apply(op, ctx) {
   const dry = ctx.dryRun
   if (op.kind === "tree") {
     if (isLink(op.path)) return `kept    ${op.path} (a link, left as it is)`
-    const stale = filesUnder(op.path).filter((rel) => !op.files.has(rel))
+    const others = strangers(op)
+    const stale = filesUnder(op.path).filter((rel) => !op.files.has(rel) && !others.some((name) => rel.startsWith(join("skills", name) + sep)))
     const changed = [...op.files].filter(([rel, v]) => !same(join(op.path, rel), part(v).content))
-    if (!stale.length && !changed.length) return undefined
+    const kept = others.length ? keptSkills(op, others) : undefined
+    if (!stale.length && !changed.length) return kept
     const verb = exists(op.path) ? "update" : "create"
     if (!dry) {
       for (const rel of stale) rmSync(join(op.path, rel))
       for (const [rel, v] of changed) write(join(op.path, rel), part(v).content, part(v).mode)
     }
-    return `${verb}  ${op.path}/ (${op.files.size} files)`
+    return [`${verb}  ${op.path}/ (${op.files.size} files)`, ...(kept ? [kept] : [])]
   }
   if (op.kind === "file") {
     if (same(op.path, op.content)) return undefined
@@ -98,6 +108,8 @@ export function apply(op, ctx) {
     if (op.style === "toml" && withoutBlock(cur, "toml").includes("[mcp_servers.hartlib]")) {
       throw new Refusal(`${op.path} already has an [mcp_servers.hartlib] table that this installer did not write; remove it, then run again`)
     }
+    const held = blockIn(cur, op.style)
+    if (op.opening && held && !held.startsWith(op.opening)) return `kept    ${op.path} (its Hartlib section is in your own words)`
     next = withBlock(cur, op.style, op.body)
     if (next === cur) return undefined
   }
@@ -112,6 +124,16 @@ export function remove(op, ctx, keepShared) {
   if (op.kind === "tree" || op.kind === "file") {
     if (!exists(op.path)) return undefined
     if (op.shared && keepShared) return undefined
+    const others = op.kind === "tree" && !isLink(op.path) ? strangers(op) : []
+    if (others.length) {
+      const ours = filesUnder(op.path).filter((rel) => !others.some((name) => rel.startsWith(join("skills", name) + sep)))
+      if (!dry)
+        for (const rel of ours) {
+          rmSync(join(op.path, rel))
+          prune(dirname(join(op.path, rel)), stop)
+        }
+      return [...(ours.length ? [`remove  ${ours.length} files in ${op.path}/`] : []), keptSkills(op, others)]
+    }
     if (!dry) {
       rmSync(op.path, { recursive: true, force: true })
       prune(dirname(op.path), stop)

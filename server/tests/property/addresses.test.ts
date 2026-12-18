@@ -18,9 +18,12 @@ describe("reading-room addresses", () => {
 		fc.constant<Route>({ list: { kind: "latest" }, top: true }),
 		open.map((o): Route => ({ list: { kind: "latest" }, ...o })),
 		fc.tuple(query, open).map(([q, o]): Route => ({ list: { kind: "search", q }, ...o })),
-		fc
-			.tuple(query, query, fc.constantFrom("", "image", "document"), fc.option(media, { nil: undefined }))
-			.map(([q, within, type, id]): Route => ({ list: { kind: "media", q, in: within, type }, ...(id ? { media: id } : {}) })),
+		fc.tuple(query, query, fc.constantFrom("", "image", "document"), query, fc.boolean(), fc.option(media, { nil: undefined })).map(
+			([q, within, type, tag, sorted, id]): Route => ({
+				list: { kind: "media", q, in: within, type, ...(tag ? { tag } : {}), ...(sorted ? { by: "title" } : {}) },
+				...(id ? { media: id } : {}),
+			}),
+		),
 		fc.tuple(book, fc.option(chapter, { nil: undefined })).map(([id, c]): Route => ({ list: { kind: "book", id }, book: id, chapter: c })),
 	);
 

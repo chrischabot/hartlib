@@ -46,6 +46,10 @@ export function refuse(message: string): never {
 	throw new Refusal(message);
 }
 
+/** What D1 says when it has more to do than it can, or was restarted for that reason. It passes in seconds. */
+export const isBusy = (error: unknown): boolean =>
+	/overload|CPU time limit|was reset|reset because|connection lost|too many (requests|resources)/i.test(String(error));
+
 export const need = (lane: Lane, ...scopes: Scope[]): void => {
 	if (!scopes.includes(lane.scope)) {
 		refuse(`a ${lane.scope}'s key cannot do this; it needs ${scopes.join(" or ")}`);

@@ -1,6 +1,6 @@
 // One named desk shares admission across isolates. Only already-authenticated MCP reads reach it.
 import { DurableObject } from "cloudflare:workers";
-import { type Env, type Lane, Refusal } from "./core";
+import { type Env, isBusy, type Lane, Refusal } from "./core";
 import { notices, type ReadArgs, read, readPicture } from "./views";
 
 const ACTIVE_READS = 6;
@@ -58,8 +58,8 @@ export class ReadDesk extends DurableObject<Env> {
 			};
 		} catch (error) {
 			if (error instanceof Refusal) return { content: [{ type: "text", text: `REFUSED: ${error.message}` }], isError: true };
-			if (/overload|too many resources/i.test(String(error))) return busy();
-			console.error("Hartlib catalogue read failed");
+			console.error("read", JSON.stringify(args), error);
+			if (isBusy(error)) return busy();
 			return { content: [{ type: "text", text: "The read failed. Retry this read." }], isError: true };
 		} finally {
 			const next = this.waiting.shift();

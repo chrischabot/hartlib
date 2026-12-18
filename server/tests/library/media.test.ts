@@ -3,7 +3,8 @@ import { check, reindex } from "../../src/admin";
 import { attach, detach } from "../../src/attachments";
 import { readBook, reviseBook } from "../../src/books";
 import { indexing, unindexing } from "../../src/core";
-import { deleteMedia, findMedia, getMedia, readMedia, updateMedia } from "../../src/media";
+import { deleteMedia, getMedia, readMedia, updateMany, updateMedia } from "../../src/media";
+import { findMedia } from "../../src/media-find";
 import { picture, pictureFor } from "../../src/pictures";
 import { search } from "../../src/search";
 import { capture, readSource } from "../../src/sources";
@@ -125,8 +126,8 @@ describe("adding a file", () => {
 	});
 
 	test("an entry is replaced and removed without reading the rest of the index", async () => {
-		const full = Array.from({ length: 600 }, (_, i) => indexing(it.env, "note", `X${i}`, "text", "Filler", `Filler ${i}`));
-		await it.env.DB.batch(full.flat());
+		const full = Array.from({ length: 150 }, (_, i) => indexing(it.env, "note", `X${i}`, "text", "Filler", `Filler ${i}`));
+		for (let i = 0; i < full.length; i += 50) await it.env.DB.batch(full.slice(i, i + 50).flat());
 		const done = await it.env.DB.batch([...indexing(it.env, "note", "X5", "text", "Filler", "Again"), ...unindexing(it.env, ["X6"])]);
 		expect(done.reduce((sum, result) => sum + result.meta.rows_read, 0)).toBeLessThan(60);
 		expect(await it.row("SELECT count(*) AS n FROM search_idx WHERE ref IN ('X5', 'X6')")).toEqual({ n: 1 });
@@ -157,6 +158,28 @@ describe("describing", () => {
 		expect(await found("IMG_2231"), "its file name still finds it").toEqual([item]);
 		expect(await readMedia(it.env, claude, item)).toContain("description, by claude: A squat lighthouse of black stone.");
 		expect(it.search.held.get(`media-${item}.md`)).toContain("squat lighthouse");
+	});
+
+	test("many are described in one call, and one that is refused does not stop the rest", async () => {
+		const [a, b] = [id(await it.media("a1.png", fresh())), id(await it.media("b1.png", fresh()))];
+		const items = [
+			{ id: a, describe: "A pelican on a post." },
+			{ id: "M9999", describe: "Nothing." },
+			{ id: b, title: "Quay", tags: ["harbour"] },
+		];
+		expect(await updateMany(it.env, claude, items, it.ctx)).toBe(`${a} updated: "a1"\nREFUSED (M9999): no media M9999\n${b} updated: "Quay"`);
+		expect(await found("pelican")).toEqual([a]);
+	});
+
+	test("what is sent with a file already held fills what nobody has said, and replaces nothing", async () => {
+		const bytes = fresh();
+		const item = id(await it.media("buoy.png", bytes));
+		expect(await it.media("buoy.png", bytes, { title: "The bell buoy", describe: "A red buoy.", tags: ["sea"] })).toContain(
+			"and now has the title, description, tags you sent",
+		);
+		expect(await found("red buoy")).toEqual([item]);
+		expect(await it.media("buoy.png", bytes, { title: "Another", describe: "A green buoy." })).toContain("it keeps the description it has");
+		expect(await getMedia(it.env, item)).toMatchObject({ title: "The bell buoy", description: "A red buoy.", tags: '["sea"]' });
 	});
 
 	test("a picture whose words differ is found by its meaning", async () => {

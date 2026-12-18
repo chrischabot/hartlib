@@ -10,11 +10,17 @@ export function Face({ item }: { item: MediaItem }) {
 			<span className="face">
 				{item.picture ? (
 					<img src={`/media/${item.id}/small`} alt="" loading="lazy" decoding="async" />
+				) : item.kind === "video" ? (
+					// A moment in, because a recording often opens on black.
+					<video src={`/media/${item.id}/file#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" />
 				) : (
 					<span className="face-type">{extension(item.name)}</span>
 				)}
 			</span>
-			<span className="face-title">{item.caption || item.title}</span>
+			<span className="face-title">
+				{item.kind === "video" ? "▶ " : ""}
+				{item.caption || item.title}
+			</span>
 		</>
 	);
 }

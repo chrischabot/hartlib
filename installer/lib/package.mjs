@@ -24,7 +24,8 @@ const addSkills = (tree) => {
 /** The shared scripts, pointed at the endpoint this install uses. */
 export const scripts = (ctx) =>
   new Map([...walk(join(PLUGINS, "shared", "scripts"))].map(([rel, buf]) => [rel, buf.toString("utf8").replaceAll(ENDPOINT, ctx.url)]))
-export const marker = (ctx) => json({ harness: ctx.harness, lane: ctx.lane, auth: ctx.auth, url: ctx.url, version: VERSION })
+export const marker = (ctx) =>
+  json({ harness: ctx.harness, lane: ctx.lane, auth: ctx.auth, url: ctx.url, ...(ctx.allow ? {} : { allow: false }), version: VERSION })
 const LOGO = () => readFileSync(join(REPO, "assets", "icon.svg"))
 export const bearer = (ctx) => `Bearer ${ctx.key?.key ?? ""}`
 

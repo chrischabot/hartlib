@@ -27,6 +27,33 @@ test("the tools and their arguments are the ones connected agents were told abou
 	await expect(`${JSON.stringify(contract, null, 2)}\n`).toMatchFileSnapshot("../golden/__snapshots__/tools.json");
 });
 
+test("a client that listens is told to ask for the tools again, so that it does not go on with an older list", async () => {
+	const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+	const stop = new AbortController();
+	const stream = await fetch(`${origin}/mcp`, {
+		method: "POST",
+		signal: stop.signal,
+		headers: {
+			Authorization: `Bearer ${inject("keys").claude}`,
+			"Content-Type": "application/json",
+			Accept: "application/json, text/event-stream",
+			"MCP-Protocol-Version": "2026-07-28",
+			"Mcp-Method": "subscriptions/listen",
+		},
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "subscriptions/listen", params: { notifications: { toolsListChanged: true }, _meta: meta } }),
+	});
+	expect(stream.status).toBe(200);
+	let heard = "";
+	const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+	while (!heard.includes("notifications/tools/list_changed")) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		heard += value;
+	}
+	expect(heard).toContain("notifications/tools/list_changed");
+	stop.abort();
+});
+
 test("a page is stored whole even when it writes a character that does not exist", async () => {
 	const url = `https://example.com/entities-${Date.now()}`;
 	const opened = await library.call("claude", "capture", { url, title: "Entities", why: "test", rating: 3, upload: true });

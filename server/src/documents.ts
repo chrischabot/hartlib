@@ -110,7 +110,33 @@ function relations(xml: string, folder: string): Map<string, string> {
 	return found;
 }
 
-function table(rows: string[][]): string {
+/** The first rows of a text laid out with commas or tabs between its cells. A cell in quotation marks may hold either, and line breaks. */
+export function gridRows(text: string, between: string, most: number): string[][] {
+	const rows: string[][] = [];
+	let row: string[] = [];
+	let cell = "";
+	let quoted = false;
+	for (let i = 0; i < text.length && rows.length < most; i++) {
+		const c = text[i]!;
+		if (quoted) {
+			if (c !== '"') cell += c;
+			else if (text[i + 1] === '"') cell += text[i++];
+			else quoted = false;
+		} else if (c === '"' && !cell && between === ",") quoted = true;
+		else if (c === between) {
+			row.push(cell);
+			cell = "";
+		} else if (c === "\n") {
+			rows.push([...row, cell]);
+			row = [];
+			cell = "";
+		} else if (c !== "\r") cell += c;
+	}
+	if ((cell || row.length) && rows.length < most) rows.push([...row, cell]);
+	return rows.filter((cells) => cells.some(Boolean));
+}
+
+export function table(rows: string[][]): string {
 	const width = Math.max(0, ...rows.map((row) => row.length));
 	if (!width) return "";
 	const line = (row: string[]): string =>

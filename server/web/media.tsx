@@ -3,11 +3,11 @@ import { type FormEvent, memo, useEffect, useState } from "react";
 import { deleteItem, loadBook, saveItem, setAttached } from "./api";
 import { longDate } from "./format";
 import { Bin, Check, ChevronLeft, Close, Download, Link } from "./icons";
-import { Nav, useNav } from "./nav";
+import { follow, Nav, plain, useNav } from "./nav";
 import { ListPane } from "./pane";
 import { routeHref } from "./route";
 import { Tile } from "./tile";
-import type { Book, Boot, MediaDetail, MediaPage, MediaRef, Route, Shelf } from "./types";
+import type { Book, Boot, MediaDetail, MediaItem, MediaPage, MediaRef, Route, Shelf } from "./types";
 import { type Picked, picked } from "./uploads";
 
 const KINDS: Array<[string, string]> = [
@@ -50,7 +50,7 @@ export const MediaList = memo(function MediaList(props: {
 	const { list, open, page } = props;
 	const nav = useNav();
 	const narrow = (more: Partial<MediaRef>): void => nav.go({ list: { ...list, ...more }, media: open }, { replace: true });
-	const narrowed = Boolean(list.q || list.in || list.type);
+	const narrowed = Boolean(list.q || list.in || list.type || list.tag);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the grid takes a new shape when an item opens or closes, and that is when it may be lost from view.
 	useEffect(() => {
@@ -68,7 +68,7 @@ export const MediaList = memo(function MediaList(props: {
 			within="media"
 			tools={
 				<div className="narrow">
-					<select aria-label="Collection" value={list.in} onChange={(event) => narrow({ in: event.target.value })}>
+					<select aria-label="Collection" value={list.in} onChange={(event) => narrow({ in: event.target.value, tag: "" })}>
 						<option value="">All collections</option>
 						{page?.collections.map((c) => (
 							<option key={c.name} value={c.name}>
@@ -84,6 +84,23 @@ export const MediaList = memo(function MediaList(props: {
 							</option>
 						))}
 					</select>
+					{page?.tags.length || list.tag ? (
+						<select aria-label="Tag" value={list.tag ?? ""} onChange={(event) => narrow({ tag: event.target.value })}>
+							<option value="">All tags</option>
+							{list.tag && !page?.tags.some((t) => t.name === list.tag) ? <option value={list.tag}>{list.tag}</option> : null}
+							{page?.tags.map((t) => (
+								<option key={t.name} value={t.name}>
+									{t.name} ({t.count})
+								</option>
+							))}
+						</select>
+					) : null}
+					{list.q ? null : (
+						<select aria-label="Order" value={list.by ?? ""} onChange={(event) => narrow({ by: event.target.value })}>
+							<option value="">Newest first</option>
+							<option value="title">By title</option>
+						</select>
+					)}
 					{props.scope === "reader" ? null : <FileButton onFiles={props.onFiles} />}
 				</div>
 			}
@@ -106,16 +123,25 @@ export const MediaList = memo(function MediaList(props: {
 	);
 });
 
-function Shown({ item }: { item: MediaDetail }) {
+function Shown({ item, onLarge }: { item: MediaDetail; onLarge: () => void }) {
 	const file = `/media/${item.id}/file`;
 	if (item.picture)
 		return (
-			<a className="media-shown" href={file} target="_blank" rel="noreferrer" title="Open at full size">
+			<a
+				className="media-shown"
+				href={file}
+				title="See it large"
+				onClick={(event) => {
+					if (!plain(event)) return;
+					event.preventDefault();
+					onLarge();
+				}}
+			>
 				<img src={`/media/${item.id}/large`} alt={item.description || item.title} width={item.width} height={item.height} />
 			</a>
 		);
 	// biome-ignore lint/a11y/useMediaCaption: these are the owner's own recordings, and what is said about them stands beside them.
-	if (item.kind === "video") return <video className="media-shown" src={file} controls preload="metadata" playsInline />;
+	if (item.kind === "video") return <video className="media-shown" src={`${file}#t=0.1`} controls preload="metadata" playsInline />;
 	// biome-ignore lint/a11y/useMediaCaption: as above.
 	if (item.kind === "audio") return <audio className="media-shown" src={file} controls preload="metadata" />;
 	if (item.type === "application/pdf") return <iframe className="media-shown" src={file} title={item.title} />;
@@ -230,6 +256,7 @@ export function MediaView(props: {
 	collections: string[];
 	scope: Boot["scope"];
 	onChanged: () => void;
+	onLarge: (item: MediaItem) => void;
 }) {
 	const { route, item, scope, onChanged } = props;
 	const nav = useNav();
@@ -294,7 +321,7 @@ export function MediaView(props: {
 			<div className="reader-scroll">
 				{item ? (
 					<article className="chapter media" key={item.id}>
-						<Shown item={item} />
+						<Shown item={item} onLarge={() => props.onLarge(item)} />
 						<h1>{item.title}</h1>
 						<p className="chapter-book">
 							{[item.name, item.width ? `${item.width} × ${item.height}` : "", item.size, longDate(item.added), item.id].filter(Boolean).join(" · ")}
@@ -315,7 +342,7 @@ export function MediaView(props: {
 								<p className="chips">
 									{item.collection ? <Nav to={{ list: { kind: "media", q: "", in: item.collection, type: "" } }}>{item.collection}</Nav> : null}
 									{item.tags.map((tag) => (
-										<Nav key={tag} to={{ list: { kind: "media", q: tag, in: "", type: "" } }}>
+										<Nav key={tag} to={{ list: { kind: "media", q: "", in: "", type: "", tag } }}>
 											{tag}
 										</Nav>
 									))}
@@ -349,8 +376,11 @@ export function MediaView(props: {
 							{edits ? <AddToPage key={item.places.length} item={item} shelves={props.shelves} onChanged={onChanged} /> : null}
 						</section>
 						{item.html ? (
+							// biome-ignore lint/a11y/useKeyWithClickEvents: the clicks come from the links inside, which turn keys into clicks themselves.
+							// biome-ignore lint/a11y/noStaticElementInteractions: as above.
 							<div
 								className="prose"
+								onClick={(event) => follow(event, nav)}
 								// biome-ignore lint/security/noDangerouslySetInnerHtml: rendered and escaped on the server by src/reader/markdown.ts.
 								dangerouslySetInnerHTML={{ __html: item.html }}
 							/>

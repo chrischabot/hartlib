@@ -307,40 +307,43 @@ export async function check(env: Env, after: string, count: number): Promise<{ c
 	const facts = await env.DB.prepare("SELECT id, status, family, evidence, data FROM facts WHERE id > ? ORDER BY id LIMIT ?")
 		.bind(after, count)
 		.all<{ id: string; status: string; family: string; evidence: string; data: string }>();
-	const texts = new Map<string, string | null>();
-	const copy = async (id: string): Promise<string | null> => {
-		if (!texts.has(id)) texts.set(id, await sourceText(env, id).then(normalizeText, () => null));
-		return texts.get(id)!;
-	};
+	const quoted = new Map<string, Array<{ fact: string; quote: string }>>();
 	for (const fact of facts.results) {
 		const evidence = json<Evidence>(fact.evidence, {});
 		const data = json<FactData>(fact.data, {});
 		if (evidence.kind === "quotation" && fact.status !== "retired") {
 			for (const item of [evidence, ...(evidence.more ?? [])]) {
-				const text = await copy(item.source ?? "");
-				if (text === null) problems.push(`${fact.id} cites ${item.source}, which has no stored copy`);
-				else if (!text.includes(normalizeText(item.quote ?? ""))) problems.push(`${fact.id}: its passage is not in ${item.source}`);
+				const source = item.source ?? "";
+				quoted.set(source, [...(quoted.get(source) ?? []), { fact: fact.id, quote: item.quote ?? "" }]);
 			}
 		}
 		const verdicts = data.verdicts ?? [];
 		if (fact.status === "checked" && !verdicts.some((v) => v.verdict === "supported")) problems.push(`${fact.id} is checked without a supporting verdict`);
 	}
+	// One stored copy at a time: a hundred of them together are more than the Worker's memory.
+	for (const [source, quotes] of quoted) {
+		const text = await sourceText(env, source).then(normalizeText, () => null);
+		for (const { fact, quote } of quotes) {
+			if (text === null) problems.push(`${fact} cites ${source}, which has no stored copy`);
+			else if (!text.includes(normalizeText(quote))) problems.push(`${fact}: its passage is not in ${source}`);
+		}
+	}
 	if (!after) {
 		const known = new Set((await env.DB.prepare("SELECT id FROM facts").all<{ id: string }>()).results.map((f) => f.id));
-		const books = await env.DB.prepare("SELECT b.id, t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition").all<{
-			id: string;
-			text: string;
-		}>();
-		for (const book of books.results)
-			for (const cited of footnotes(book.text)) if (!known.has(cited)) problems.push(`${book.id} cites ${cited}, which does not exist`);
 		const media = new Set((await env.DB.prepare("SELECT id FROM media").all<{ id: string }>()).results.map((m) => m.id));
-		for (const book of books.results)
-			for (const placed of embeds(book.text)) if (!media.has(placed)) problems.push(`${book.id} shows ${placed}, which does not exist`);
-		const texts = new Map(books.results.map((book) => [book.id, book.text]));
-		const attached = await env.DB.prepare("SELECT book, chapter, media FROM attachments").all<{ book: string; chapter: string; media: string }>();
-		for (const a of attached.results)
-			if (!splitChapters(texts.get(a.book) ?? "").has(a.chapter))
-				problems.push(`${a.media} is attached to ${a.book}, chapter "${a.chapter}", which does not exist`);
+		const attached = (await env.DB.prepare("SELECT book, chapter, media FROM attachments").all<{ book: string; chapter: string; media: string }>()).results;
+		const books = (await env.DB.prepare("SELECT id FROM books").all<{ id: string }>()).results;
+		for (const { id } of books) {
+			const text =
+				(await env.DB.prepare("SELECT t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition WHERE b.id = ?")
+					.bind(id)
+					.first<string>("text")) ?? "";
+			for (const cited of footnotes(text)) if (!known.has(cited)) problems.push(`${id} cites ${cited}, which does not exist`);
+			for (const placed of embeds(text)) if (!media.has(placed)) problems.push(`${id} shows ${placed}, which does not exist`);
+			const chapters = splitChapters(text);
+			for (const a of attached.filter((a) => a.book === id))
+				if (!chapters.has(a.chapter)) problems.push(`${a.media} is attached to ${id}, chapter "${a.chapter}", which does not exist`);
+		}
 	}
 	return { checked: facts.results.length, next: facts.results.length === count ? facts.results.at(-1)!.id : null, problems };
 }

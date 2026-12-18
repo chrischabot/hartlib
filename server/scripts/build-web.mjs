@@ -33,6 +33,8 @@ async function build() {
 	const font = hashed(join(web, "fonts/geist.woff2"), "geist", "woff2");
 	const mono = hashed(join(web, "fonts/geist-mono.woff2"), "geist-mono", "woff2");
 	for (const file of ["icon.svg", "icon-192.png", "icon-512.png", "touch-icon.png"]) copyFileSync(join(web, "static", file), join(out, "icons", file));
+	// Asked for by name by browsers and by the clients that show a server's icon.
+	copyFileSync(join(web, "static/icon-192.png"), join(out, "favicon.ico"));
 	copyFileSync(join(web, "static/manifest.webmanifest"), join(out, "manifest.webmanifest"));
 	writeFileSync(
 		join(out, "_headers"),

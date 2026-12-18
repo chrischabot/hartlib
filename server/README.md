@@ -44,8 +44,8 @@ Each reader's read and unread chapters are kept in the `marks` table. On a reade
 The owner's own pictures, documents, slides, workbooks and recordings, kept beside the books. Any type is taken, up to 95 MB a file. There are three ways in:
 
 - **The reading room.** Drop or paste files or whole folders anywhere. On an open chapter they are attached to it; in the media list they join the collection in view. The folders a file was in become its tags.
-- **An agent**, with the `media` tool, which opens an address for `curl -T`.
-- **A terminal**: `node scripts/upload-media.mjs ~/notes/diagrams --collection Architecture` sends a folder to the deployed library (set `HARTLIB_ORIGIN` or pass `--origin`), and `--dry-run` lists what it would send. `--book B0001 --chapter "Context assembly"` attaches what is sent.
+- **An agent**, with the `media` tool, which opens an address for `curl -T`. What is known of one file goes after its name: `oven.png?title=…&describe=…&tags=oven,dawn`. Each reply carries the SHA-256 of what arrived.
+- **A terminal**: `node scripts/upload-media.mjs ~/notes/diagrams --collection Architecture` sends a folder to the deployed library, and `--dry-run` lists what it would send. `--book B0001 --chapter "Context assembly"` attaches what is sent. `--manifest files.json` sends a list with each file's title, description, tags and page, and `--out ids.json` writes the ids and lets the next run send only what changed.
 
 The library reads the text of PDF, Word, PowerPoint, Excel, Markdown, HTML and plain files of up to 20 MB, so that search finds them by it. It reads no text out of a scan or a picture, keeps the first two million characters of a longer text, and shows a date in a workbook as Excel's number for the day. Smaller copies of a picture are made by Cloudflare Images when first asked for and then kept in R2, so each picture uses at most two of the account's monthly transformations; past the allowance, the original is shown.
 
@@ -75,11 +75,11 @@ pnpm dev                                # http://localhost:8787 (copy .dev.vars.
 pnpm smoke                              # integration checks over MCP, against an empty library it boots and removes
 pnpm test                               # every test; see below for the kinds
 pnpm ready                              # every check, as CI runs them: before a commit or a deploy
-pnpm run deploy
-pnpm check:live && pnpm check:library   # after a deploy; both only read
+pnpm run release                            # put the commit live: every check, migrations, the Worker, then the two below
+pnpm check:live && pnpm check:library   # what only the deployed library can answer; both only read
 ```
 
-`wrangler.jsonc` holds placeholders for the ids and the address of your own deployment. Copy it to `wrangler.private.jsonc`, which Git ignores, put yours there, and deploy with that: `pnpm run deploy --config wrangler.private.jsonc`. Apply new migrations first, with the same `--config`, and deploy straight after.
+`wrangler.jsonc` holds placeholders for the ids and the address of your own deployment. Copy it to `wrangler.private.jsonc`, which Git ignores, and put yours there. `pnpm run release` and the scripts that speak to a deployed library use it (`HARTLIB_ORIGIN` or `--origin` names another). A release needs a clean commit. It notes a point in the database to go back to, applies new migrations, deploys straight after them, and prints how to undo each if something is wrong.
 
 `pnpm dev` runs from `wrangler.local.json`, written each time from `wrangler.jsonc` without the AI Search binding. Wrangler has no local form of that index, so with the binding a local run would write its test records into the deployed library's. Local search is therefore by words only.
 
@@ -92,7 +92,7 @@ The tests and `pnpm smoke` need no setup: `scripts/local-server.mjs` gives them 
 | `tests/browser` | The React app in a simulated page | Clicks, keys, gestures |
 | `tests/integration` | The whole Worker in Wrangler | HTTP, MCP, sign-in, the owner's scripts |
 
-`pnpm check:live` asks the deployed library what no local test can: that search by meaning works, that a chapter arrives within half a second at the median, and, once Google sign-in is set up, that Google accepts it. `pnpm check:library` re-verifies that every quotation is in its stored copy, every checked fact has a supporting verdict, and every footnote resolves.
+`pnpm check:live` asks the deployed library what no local test can: that search by meaning works and answers in good time, that a chapter arrives within half a second at the median, and, once Google sign-in is set up, that Google accepts it. `pnpm check:library` re-verifies that every quotation is in its stored copy, every checked fact has a supporting verdict, and every footnote resolves.
 
 Dependencies are pinned a little behind the newest releases because a release must be eight days old to be resolved (`minimumReleaseAge` in `pnpm-workspace.yaml`); `@cloudflare/workers-oauth-provider` is at 1.3.0 for that reason.
 
@@ -102,7 +102,7 @@ Dependencies are pinned a little behind the newest releases because a release mu
 
 ## What is not built
 
-- Notices reach an agent on its next tool reply and at session start, not as a push. The MCP endpoint is stateless, so there are no server-sent events between calls.
+- Notices reach an agent on its next tool reply and at session start, not as a push. The MCP endpoint is stateless, so the only event a listening client gets is that the tools may have changed, when it connects: a release cuts the old stream off, and the client asks for the list again.
 - The dispatcher posts a small JSON message to a lane's wake address; no lane has one set yet.
 - Mail-in and bookmark subscriptions from the design. Subscriptions are web addresses only.
 

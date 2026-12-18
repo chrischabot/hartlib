@@ -3,10 +3,11 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { origin as deployed } from "./deployment.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
-const origin = flag("--origin", process.env.HARTLIB_ORIGIN ?? "https://hartlib.example.com");
+const origin = flag("--origin", deployed);
 const key = JSON.parse(readFileSync(flag("--keys-file", join(homedir(), ".config", "hartlib", "keys.json")), "utf8")).owner;
 
 for (const kind of flag("--kinds", "book,fact,source,media").split(",")) {

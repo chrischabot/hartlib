@@ -44,7 +44,11 @@ async function mcp(request: Request, env: Env, ctx: ExecutionContext): Promise<R
 		allowedOriginHostnames: [new URL(env.ORIGIN).hostname, "localhost", "127.0.0.1"],
 		onerror: (error) => console.error("mcp", error),
 	});
-	return handler.fetch(request, { authInfo: { token: "", clientId: lane.name, scopes: [lane.scope] } });
+	const response = await handler.fetch(request, { authInfo: { token: "", clientId: lane.name, scopes: [lane.scope] } });
+	// A client opens a listening stream when it connects, and again after a new version of the Worker cut the last one off.
+	// Told then that the tools may have changed, it asks for the list again and does not go on with an old one.
+	handler.notify.toolsChanged();
+	return response;
 }
 
 /** Everything that is not the MCP endpoint or the OAuth protocol itself. */

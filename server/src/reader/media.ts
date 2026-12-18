@@ -3,14 +3,25 @@
 import { partKey, slug } from "../../web/route";
 import type { Attached, MediaDetail, MediaItem, MediaPage } from "../../web/types";
 import type { Env, Lane } from "../core";
+import { gridRows, table } from "../documents";
 import { isPlainText, PDF, WEB_IMAGE } from "../file-types";
-import { attachedTo, collections, findMedia, getMedia, type MediaFilter, type MediaRow, mediaText, opensTo, placesOf, sizeOf, tagsOf } from "../media";
+import { attachedTo, getMedia, type MediaRow, mediaText, opensTo, placesOf, sizeOf, tagsOf } from "../media";
+import { collections, findMedia, type MediaFilter, tagsIn } from "../media-find";
 import { embeds } from "../text";
 import { type Media, renderChapter } from "./markdown";
 
 const PAGE = 120;
 /** A longer document is opened in full as its own file. */
 const SHOWN = 150_000;
+/** Data files laid out in rows and columns, and what stands between their cells. */
+const GRIDS: Record<string, string> = { "text/csv": ",", "text/tab-separated-values": "\t" };
+const ROWS = 200;
+
+/** The first rows of a data file as a table. */
+function sheet(text: string, between: string): string {
+	const rows = gridRows(text, between, ROWS + 2);
+	return `${table(rows.slice(0, ROWS + 1))}${rows.length > ROWS + 1 ? `\n\nThese are the first ${ROWS} rows. Download the file for the rest.` : ""}`;
+}
 
 const item = (row: MediaRow): MediaItem => ({
 	id: row.id,
@@ -34,8 +45,8 @@ export async function mediaIn(env: Env, text: string): Promise<Media> {
 }
 
 export async function mediaPage(env: Env, filter: MediaFilter): Promise<MediaPage> {
-	const [{ rows, total }, shelves] = await Promise.all([findMedia(env, { limit: PAGE, ...filter }), collections(env)]);
-	return { items: rows.map(item), total, collections: shelves };
+	const [{ rows, total }, shelves, tags] = await Promise.all([findMedia(env, { limit: PAGE, ...filter }), collections(env), tagsIn(env, filter.collection)]);
+	return { items: rows.map(item), total, collections: shelves, tags };
 }
 
 export async function mediaDetail(env: Env, lane: Lane, id: string): Promise<MediaDetail | null> {
@@ -44,6 +55,7 @@ export async function mediaDetail(env: Env, lane: Lane, id: string): Promise<Med
 	const reads = opensTo(lane, row) && row.type !== PDF;
 	const [places, text] = await Promise.all([placesOf(env, id), mediaText(env, id)]);
 	const shown = !reads ? "" : text.length > SHOWN ? `${text.slice(0, SHOWN)}\n\nThe rest is in the file.` : text;
+	const grid = GRIDS[row.type];
 	// Markdown and what was read out of an Office file are set as prose; any other text keeps its own lines.
 	const prose = !isPlainText(row.type) || row.type === "text/markdown" || row.type === "text/html";
 	return {
@@ -55,7 +67,11 @@ export async function mediaDetail(env: Env, lane: Lane, id: string): Promise<Med
 		added: row.added.slice(0, 10),
 		lane: row.lane,
 		read: text !== "",
-		...(shown ? { html: renderChapter(prose ? shown : `\`\`\`\n${shown.replace(/^\s*```/gm, "'''")}\n\`\`\``) } : {}),
+		...(shown && grid
+			? { html: renderChapter(sheet(shown, grid)) }
+			: shown
+				? { html: renderChapter(prose ? shown : `\`\`\`\n${shown.replace(/^\s*```/gm, "'''")}\n\`\`\``) }
+				: {}),
 		places: places.map((place) => ({
 			book: place.whole ?? place.book,
 			holder: place.book,

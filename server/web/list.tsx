@@ -208,7 +208,7 @@ export const List = memo(function List(props: Props) {
 							<li key={`${hit.book}/${hit.chapter}`}>
 								<Nav to={to} className="row" current={route.book === hit.book && props.selected === key} replace>
 									<span className="row-top">
-										<span className="row-title">{hit.chapter}</span>
+										<span className="row-title whole">{hit.chapter}</span>
 									</span>
 									<span className="row-preview">{highlight(hit.snippet, list.q)}</span>
 								</Nav>
@@ -275,7 +275,7 @@ export const List = memo(function List(props: Props) {
 							>
 								<Dot label={unread ? "Unread" : undefined} />
 								<span className="row-top">
-									<span className="row-title">{chapter.title}</span>
+									<span className="row-title whole">{chapter.title}</span>
 									<time className="row-date" dateTime={chapter.date}>
 										{shortDate(chapter.date, today)}
 									</time>
