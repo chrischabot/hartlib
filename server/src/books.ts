@@ -102,7 +102,7 @@ export const chapterEntries = (env: Env, book: { id: string; title: string }, te
 /** Puts a book where both searches find it. */
 export async function indexBook(env: Env, ctx: ExecutionContext | undefined, book: { id: string; title: string; kind: string }, text: string): Promise<void> {
 	for (const some of chunks(chapterEntries(env, book, text), 30)) await env.DB.batch(some);
-	for (const { name, content } of bookItems(book, text)) indexSemantic(env, ctx, name, content);
+	indexSemantic(env, ctx, bookItems(book, text));
 }
 
 export interface NewBookArgs {
@@ -168,7 +168,7 @@ export async function fileBook(env: Env, lane: Lane, args: NewBookArgs, ctx?: Ex
 		...chapterEntries(env, named, text),
 		eventOf(env, lane, "book", id, { kind: args.kind }),
 	]);
-	for (const { name, content } of bookItems(named, text)) indexSemantic(env, ctx, name, content);
+	indexSemantic(env, ctx, bookItems(named, text));
 	const proposed = await countProposed(env, text);
 	return (
 		`${id} filed (${args.kind}, edition 1)` +
@@ -280,7 +280,7 @@ export async function reviseBook(env: Env, lane: Lane, args: ReviseArgs, ctx?: E
 		const gone = unindexSemantic(env, [chapterItem(book.id, args.chapter)]);
 		if (ctx) ctx.waitUntil(gone);
 		else await gone;
-	} else for (const { name, content } of bookItems(book, next, args.chapter)) indexSemantic(env, ctx, name, content);
+	} else indexSemantic(env, ctx, bookItems(book, next, args.chapter));
 	const detached = args.remove ? done[0]!.results : [];
 	const loose = detached.length ? `; ${detached.map((row) => row.media).join(" ")} stood under it and can be attached to another chapter` : "";
 	return `${book.id} is now at edition ${edition}; chapter "${args.chapter}" ${did}${loose}`;

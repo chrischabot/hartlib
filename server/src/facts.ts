@@ -170,7 +170,7 @@ export async function fileFact(
 		...indexing(env, "fact", id, "text", title, `${text}\n${attribution}`),
 		eventOf(env, lane, "file-fact", id, { batch }),
 	]);
-	indexSemantic(env, ctx, `fact-${id}.md`, `Fact ${id}${title ? ` (${title})` : ""}. ${text}\nAttributed to: ${attribution}`);
+	indexSemantic(env, ctx, [{ name: `fact-${id}.md`, content: `Fact ${id}${title ? ` (${title})` : ""}. ${text}\nAttributed to: ${attribution}` }]);
 
 	const lines = [`${id} filed as proposed`];
 	const similar = await nearest(env, fact, text, id);

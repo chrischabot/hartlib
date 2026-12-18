@@ -115,3 +115,18 @@ test("an index that fails is not answered by reading everything", async () => {
 	expect(reply).toContain("full-text index");
 	expect(asked.filter((sql) => sql.includes("LIKE"))).toEqual([]);
 });
+
+test("an item the index by meaning has no time for is sent again", async () => {
+	const { sendItem } = await import("../../src/meaning");
+	let refused = 2;
+	const upload = async (name: string, content: string | Blob): Promise<void> => {
+		if (refused-- > 0) throw new Error("You are being rate limited.");
+		await it.search.items.upload(name, content);
+	};
+	const busy = { search: it.search.search, items: { ...it.search.items, upload } };
+	await sendItem(busy, { name: "fact-F0000.md", content: "Later." }, 1);
+	expect(it.search.held.get("fact-F0000.md")).toBe("Later.");
+	refused = 9;
+	await expect(sendItem(busy, { name: "fact-F0001x.md", content: "Never." }, 1)).rejects.toThrow("rate limited");
+	it.search.held.delete("fact-F0000.md");
+});

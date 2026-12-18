@@ -1,6 +1,6 @@
 // The index by meaning, which is a service of its own (AI Search): asked, filled and emptied. The catalogue is the
 // record, and this a view of it that can be built again.
-import type { Env } from "./core";
+import { type Env, severally } from "./core";
 import { splitChapters } from "./text";
 
 type Index = NonNullable<Env["SEARCH"]>;
@@ -36,10 +36,38 @@ export async function byMeaning(index: Index, query: string, kinds: string[] = [
 	}
 }
 
+export interface Item {
+	name: string;
+	content: string;
+}
+
+/** The service takes only so many requests in a moment. One it turns away is made again, later each time. */
+async function patiently(work: () => Promise<unknown>, pause: number): Promise<void> {
+	for (let tries = 1; ; tries++) {
+		try {
+			await work();
+			return;
+		} catch (error) {
+			if (tries === 5 || !/rate limit|too many/i.test(String(error))) throw error;
+			await new Promise((resolve) => setTimeout(resolve, pause * 2 ** (tries - 1) * (0.75 + Math.random() / 2)));
+		}
+	}
+}
+
+export const sendItem = (index: Index, { name, content }: Item, pause = 1000): Promise<void> =>
+	patiently(() => index.items.upload(name, content.slice(0, ITEM)), pause);
+/** How many items are on their way at once. */
+export const SENDING = 4;
+
 /** Best effort: a search by words finds the record all the same. */
-export function indexSemantic(env: Env, ctx: ExecutionContext | undefined, name: string, content: string): void {
-	if (!env.SEARCH || !content.trim()) return;
-	const work = env.SEARCH.items.upload(name, content.slice(0, ITEM)).catch(() => undefined);
+export function indexSemantic(env: Env, ctx: ExecutionContext | undefined, items: Item[]): void {
+	const { SEARCH } = env;
+	if (!SEARCH) return;
+	const work = severally(
+		items.filter(({ content }) => content.trim()),
+		SENDING,
+		(item) => sendItem(SEARCH, item).catch((error) => console.error("index by meaning", item.name, error)),
+	);
 	if (ctx) ctx.waitUntil(work);
 }
 
@@ -55,10 +83,15 @@ export async function unindexSemantic(env: Env, names: string[]): Promise<string
 			found.push(...result.filter(({ key }) => key.startsWith(`${name}.`)).map(({ id }) => id));
 			if (result.length < 50) break;
 		}
-		await Promise.all(found.map((id) => items.delete(id)));
+		await severally(found, SENDING, (id) => patiently(() => items.delete(id), 1000));
 	};
-	const cleared = await Promise.allSettled(names.map(clear));
-	return names.filter((_, i) => cleared[i]!.status === "rejected");
+	const left = await severally(names, SENDING, (name) =>
+		clear(name).then(
+			() => [],
+			() => [name],
+		),
+	);
+	return left.flat();
 }
 
 /** A chapter's item: a heading may hold any character, and a name may not. */
@@ -69,7 +102,7 @@ export function chapterItem(book: string, chapter: string): string {
 }
 
 /** A book by its chapters, or by the one that changed, so that a revision is not a reason to read the whole book again. */
-export const bookItems = (book: { id: string; title: string; kind: string }, text: string, only?: string): Array<{ name: string; content: string }> =>
+export const bookItems = (book: { id: string; title: string; kind: string }, text: string, only?: string): Item[] =>
 	[...splitChapters(text)]
 		.filter(([chapter, body]) => (only === undefined || chapter === only) && body.trim())
 		.map(([chapter, body]) => ({

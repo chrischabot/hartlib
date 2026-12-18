@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { origin as deployed } from "./deployment.mjs";
 
 const args = process.argv.slice(2);
+/** How many records one request takes on. A book is an item for each of its chapters. */
+const SLICE = { book: 4, source: 8, media: 8 };
 const flag = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
 const origin = flag("--origin", deployed);
 const key = JSON.parse(readFileSync(flag("--keys-file", join(homedir(), ".config", "hartlib", "keys.json")), "utf8")).owner;
@@ -14,7 +16,7 @@ for (const kind of flag("--kinds", "book,fact,source,media").split(",")) {
 	let after = flag("--after", "");
 	let total = 0;
 	while (after !== null) {
-		const response = await fetch(`${origin}/admin/reindex?kind=${kind}&after=${after}&count=${kind === "source" || kind === "media" ? 8 : 20}`, {
+		const response = await fetch(`${origin}/admin/reindex?kind=${kind}&after=${after}&count=${SLICE[kind] ?? 20}`, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${key}` },
 		});

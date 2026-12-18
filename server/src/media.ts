@@ -211,7 +211,7 @@ export async function finishMedia(env: Env, row: MediaRow, ctx?: ExecutionContex
 			]);
 		}
 	}
-	indexSemantic(env, ctx, `media-${row.id}.md`, semanticMedia(row, text));
+	indexSemantic(env, ctx, [{ name: `media-${row.id}.md`, content: semanticMedia(row, text) }]);
 	return { text, problem };
 }
 
@@ -288,7 +288,7 @@ export async function updateMedia(env: Env, lane: Lane, id: string, about: About
 		...(next.title === row.title ? [] : textEntries(env, next, text)),
 		eventOf(env, lane, "describe-media", id, { was: { title: row.title, description: row.description, collection: row.collection, tags: tagsOf(row) } }),
 	]);
-	indexSemantic(env, ctx, `media-${id}.md`, semanticMedia(next, text));
+	indexSemantic(env, ctx, [{ name: `media-${id}.md`, content: semanticMedia(next, text) }]);
 	return `${id} updated: "${next.title}"`;
 }
 

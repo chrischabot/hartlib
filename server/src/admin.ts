@@ -1,7 +1,7 @@
 // Owner-only upkeep: bringing a folder library into the catalogue, and rebuilding the semantic index.
 import { chapterEntries } from "./books";
 import { type Env, indexing, json, severally, unindexing } from "./core";
-import { bookItems } from "./meaning";
+import { bookItems, SENDING, sendItem } from "./meaning";
 import { finishMedia, type MediaRow, mediaText, semanticMedia } from "./media";
 import type { BookReview, Evidence, FactData, SourceData } from "./records";
 import { sourceText } from "./sources";
@@ -316,12 +316,16 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 	}
 	let indexed = 0;
 	let error: string | undefined;
-	// Sent together: one at a time, a thousand facts take most of an hour.
-	const sent = await Promise.allSettled(rows.map((row) => env.SEARCH!.items.upload(row.name, row.content.slice(0, 3_500_000))));
-	sent.forEach((result, i) => {
-		if (result.status === "fulfilled") indexed++;
-		else error = `${rows[i]!.id}: ${String(result.reason).slice(0, 200)}`;
-	});
+	// Some together: one at a time, a thousand facts take most of an hour.
+	const { SEARCH } = env;
+	await severally(rows, SENDING, (row) =>
+		sendItem(SEARCH, row).then(
+			() => void indexed++,
+			(reason) => {
+				error = `${row.id}: ${String(reason).slice(0, 200)}`;
+			},
+		),
+	);
 	return { indexed, next: last === undefined ? (rows.length === count ? rows.at(-1)!.id : null) : last, error };
 }
 

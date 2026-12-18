@@ -268,7 +268,7 @@ export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: Exe
 	]);
 	// A page this long is rare. The rest of its entries go one at a time, so that no request to the database is too large.
 	for (const [i, part] of kept.entries()) if (i > 0) await env.DB.batch(entry(part, i));
-	if (!args.specimen) indexSemantic(env, ctx, `source-${id}.md`, `# ${args.title}\n\nSource ${id}. ${args.url}\n\n${text}`);
+	if (!args.specimen) indexSemantic(env, ctx, [{ name: `source-${id}.md`, content: `# ${args.title}\n\nSource ${id}. ${args.url}\n\n${text}` }]);
 	// The source now holds the bytes. The copy sent to the upload address would outlive a purge.
 	if (upload) {
 		await env.BLOBS.delete(upload.blob_key);
