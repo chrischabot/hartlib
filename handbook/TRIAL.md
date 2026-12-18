@@ -38,7 +38,7 @@ Give each agent its own copy of the seeded folder, so that the runs can be compa
 | `brief` | `hl brief` |
 | `guide` | `hl guide hartlib-research`, `hl guide hartlib-research/references/filing.md`, `hl guide rules` |
 | `search` | `hl search return approval` |
-| `read` | `hl read B0001`, `hl read F0003`, `hl read S0001`, `hl read S0002 --specimen`, `hl read I0001`, `hl read R0001` |
+| `read` | `hl read B0001`, `hl read F0003`, `hl read S0001`, `hl read S0002 --specimen`, `hl read S0001 --offset 60000` for the next page of a long source, `hl read I0001`, `hl read R0001` |
 | `capture` | `hl capture --url URL --title T --why "..." --rating 4`, adding `--file saved.html --read-via own_browser` when the library cannot reach the page |
 | `file` a fact | `hl file fact --json '{"text": ..., "label": "source_claim", "attribution": ..., "evidence": {"kind": "quotation", "source": "S0001", "quote": "...", "origin": "..."}}'` |
 | `file` a book | `hl file book --kind study --title T --file book.md`; a chapter: `hl file book --id B0001 --chapter "What users say" --base-edition 1 --file chapter.md` |

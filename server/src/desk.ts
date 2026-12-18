@@ -1,5 +1,6 @@
 // The desk: inquiries and their notebooks, requests between researchers, notes, and the library's own subscriptions.
-import { type Env, json, type Lane, logEvent, need, nextId, refuse } from "./core";
+import { type Env, json, type Lane, logEvent, need, nextId, refuse, severally } from "./core";
+import { ask, bodyWithin, PAGE_LIMIT } from "./fetching";
 import type { StatementInput } from "./inputs";
 import type { RequestData, Statement } from "./records";
 import { capture } from "./sources";
@@ -410,48 +411,59 @@ export async function subscribe(env: Env, lane: Lane, args: SubscribeArgs): Prom
 
 const LIBRARY: Lane = { name: "library", family: "library", scope: "owner" };
 
+/** What one pass takes on, those that have waited longest first, and how many of them at once. */
+const A_PASS = 20;
+const AT_ONCE = 4;
+
 /** The scheduled pass: copy each due subscription, and store a new source when the page changed. */
 export async function runSubscriptions(env: Env, ctx: ExecutionContext): Promise<void> {
-	const rows = await env.DB.prepare("SELECT * FROM subscriptions WHERE status = 'active'").all<SubscriptionRow>();
-	for (const sub of rows.results.slice(0, 20)) {
-		if (sub.last_run && Date.now() - Date.parse(sub.last_run) < sub.every_hours * 3600_000 - 600_000) continue;
-		let misses = sub.misses;
-		let sha = sub.last_sha;
-		try {
-			const response = await fetch(sub.url, { headers: { "User-Agent": "hartlib/1.0 (personal research library)" } });
-			if (!response.ok) throw new Error(`HTTP ${response.status}`);
-			const raw = await response.text();
-			const text = (response.headers.get("content-type") ?? "").includes("html") ? await htmlToText(raw) : raw;
-			const digest = await sha256(text);
-			if (digest !== sub.last_sha) {
-				// The first copy is a baseline, not news.
-				const result = await capture(
-					env,
-					LIBRARY,
-					{
-						url: sub.url,
-						title: `${sub.title} (${today()})`,
-						why: `subscription ${sub.id}`,
-						rating: 3,
-						again: true,
-						thin: true,
-						arrival: sub.last_sha ? sub.id : undefined,
-					},
-					ctx,
-				);
-				await logEvent(env, LIBRARY, sub.last_sha ? "arrival" : "baseline", sub.id, { result: result.slice(0, 120) });
-				sha = digest;
-			}
-			misses = 0;
-		} catch (error) {
-			misses += 1;
-			await logEvent(env, LIBRARY, "subscription-miss", sub.id, { error: String(error).slice(0, 200) });
+	const active = await env.DB.prepare("SELECT * FROM subscriptions WHERE status = 'active' ORDER BY COALESCE(last_run, '')").all<SubscriptionRow>();
+	const due = active.results.filter((sub) => !sub.last_run || Date.now() - Date.parse(sub.last_run) >= sub.every_hours * 3600_000 - 600_000);
+	await severally(due.slice(0, A_PASS), AT_ONCE, (sub) => runSubscription(env, ctx, sub));
+	await forgetOld(env);
+}
+
+async function runSubscription(env: Env, ctx: ExecutionContext, sub: SubscriptionRow): Promise<void> {
+	let misses = sub.misses;
+	let sha = sub.last_sha;
+	try {
+		const response = await ask(sub.url, 30);
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const raw = new TextDecoder().decode(await bodyWithin(response, PAGE_LIMIT));
+		const text = (response.headers.get("content-type") ?? "").includes("html") ? await htmlToText(raw) : raw;
+		const digest = await sha256(text);
+		if (digest !== sub.last_sha) {
+			// The first copy is a baseline, not news.
+			const result = await capture(
+				env,
+				LIBRARY,
+				{
+					url: sub.url,
+					title: `${sub.title} (${today()})`,
+					why: `subscription ${sub.id}`,
+					rating: 3,
+					again: true,
+					thin: true,
+					arrival: sub.last_sha ? sub.id : undefined,
+				},
+				ctx,
+			);
+			await logEvent(env, LIBRARY, sub.last_sha ? "arrival" : "baseline", sub.id, { result: result.slice(0, 120) });
+			sha = digest;
 		}
-		// A page that will not load five times running is paused, and says so in brief.
-		await env.DB.prepare("UPDATE subscriptions SET last_run = ?, last_sha = ?, misses = ?, status = ? WHERE id = ?")
-			.bind(now(), sha, misses, misses >= 5 ? "paused" : "active", sub.id)
-			.run();
+		misses = 0;
+	} catch (error) {
+		misses += 1;
+		await logEvent(env, LIBRARY, "subscription-miss", sub.id, { error: String(error).slice(0, 200) });
 	}
+	// A page that will not load five times running is paused, and says so in brief.
+	await env.DB.prepare("UPDATE subscriptions SET last_run = ?, last_sha = ?, misses = ?, status = ? WHERE id = ?")
+		.bind(now(), sha, misses, misses >= 5 ? "paused" : "active", sub.id)
+		.run();
+}
+
+/** Idempotency keys past a week, and uploads nobody finished. */
+async function forgetOld(env: Env): Promise<void> {
 	await env.DB.prepare("DELETE FROM idempotency WHERE at < ?")
 		.bind(new Date(Date.now() - 7 * 86400_000).toISOString())
 		.run();

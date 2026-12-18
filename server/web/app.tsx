@@ -2,7 +2,7 @@
 // phone the three are screens that slide over one another. The Worker renders this same component, so the
 // first paint is complete HTML and the script only wakes it up.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { loadBook, loadFacts, loadHtml, loadLatest, loadMarks, saveMark, searchLibrary, setAttached } from "./api";
+import { loadBook, loadChapter, loadFacts, loadLatest, loadMarks, saveMark, searchLibrary, setAttached } from "./api";
 import { Intake, Lightbox, Picker, type Plate } from "./attached";
 import { whenIdle } from "./idle";
 import { isUnread, List } from "./list";
@@ -15,7 +15,7 @@ import { Shelves } from "./shelves";
 import { useEdgeSwipe } from "./swipe";
 import type { Book, BookSummary, Boot, LatestItem, ListRef, Marks, MediaItem, Route, SearchHit, Shelf } from "./types";
 import type { Picked } from "./uploads";
-import { useMedia } from "./use-media";
+import { typingPause, useMedia } from "./use-media";
 
 function findSummary(shelves: Shelf[], id: string | undefined): BookSummary | undefined {
 	if (!id) return undefined;
@@ -35,7 +35,8 @@ export function App({ boot }: { boot: Boot }) {
 	const [latest, setLatest] = useState<LatestItem[] | null>(boot.latest ?? null);
 	const [book, setBook] = useState<Book | null>(boot.book ?? null);
 	const [marks, setMarks] = useState<Record<string, Marks>>(() => (boot.book && boot.marks ? { ...boot.marks.parts, [boot.book.id]: boot.marks } : {}));
-	const [hits, setHits] = useState<SearchHit[] | null>(boot.hits ?? null);
+	/** What a search found, with the words it was found by. */
+	const [found, setFound] = useState<{ q: string; hits: SearchHit[] } | null>(boot.hits ? { q: wordsOf(boot.route.list), hits: boot.hits } : null);
 	const [query, setQuery] = useState(wordsOf(boot.route.list));
 	const [drawer, setDrawer] = useState(false);
 	const [note, setNote] = useState<{ ids: string[]; anchor: HTMLElement } | null>(null);
@@ -43,13 +44,15 @@ export function App({ boot }: { boot: Boot }) {
 	const [picking, setPicking] = useState(false);
 	const [plates, setPlates] = useState<{ plates: Plate[]; start: number } | null>(null);
 	const beforeSearch = useRef<ListRef>(boot.route.list.kind === "search" ? { kind: "latest" } : boot.route.list);
-	// Callbacks handed to children stay stable and read the current route and shelves through these.
+	// Callbacks handed to children stay stable and read the current route, shelves and book through these.
 	const routeRef = useRef(route);
 	const shelvesRef = useRef(shelves);
+	const bookRef = useRef(book);
 	useLayoutEffect(() => {
 		routeRef.current = route;
 		shelvesRef.current = shelves;
-	}, [route, shelves]);
+		bookRef.current = book;
+	}, [route, shelves, book]);
 	const appRef = useRef<HTMLDivElement>(null);
 
 	const summary = findSummary(shelves, route.book);
@@ -61,7 +64,7 @@ export function App({ boot }: { boot: Boot }) {
 			(route.chapter ? undefined : current.chapters[0]))
 		: undefined;
 
-	const media = useMedia(boot, route, current?.id);
+	const media = useMedia(boot, route);
 
 	// --- navigation
 
@@ -94,7 +97,15 @@ export function App({ boot }: { boot: Boot }) {
 
 	const prefetch = useCallback((to: Route) => {
 		const target = findSummary(shelvesRef.current, to.book);
-		if (target) void loadBook(target.id, target.version ?? target.edition).catch(() => undefined);
+		if (!target) return;
+		const open = bookRef.current?.id === target.id ? Promise.resolve(bookRef.current) : loadBook(target.id, target.version ?? target.edition, to.chapter);
+		void open.then(
+			(book) => {
+				const chapter = book.chapters.find((c) => c.key === to.chapter);
+				if (chapter && chapter.html === undefined) return loadChapter(book, chapter).then(() => undefined);
+			},
+			() => undefined,
+		);
 	}, []);
 
 	const navigator = useMemo<Navigator>(() => ({ go, back, prefetch }), [go, back, prefetch]);
@@ -123,48 +134,46 @@ export function App({ boot }: { boot: Boot }) {
 
 	// --- data for the route
 
+	// The version last asked for. The shelves may name an older one than the library has, and asking again would not change that.
+	const asked = useRef("");
 	useEffect(() => {
 		if (!route.book) return;
 		const target = findSummary(shelvesRef.current, route.book);
-		if (book?.id === route.book && book.complete && (!target || (book.version ?? book.edition) === (target.version ?? target.edition))) return;
+		const wanted = target ? (target.version ?? target.edition) : 0;
+		const version = `${route.book}/${wanted}`;
+		if (book?.id === route.book && (!target || (book.version ?? book.edition) === wanted || asked.current === version)) return;
 		let live = true;
-		const fetchBook = (): void =>
-			void loadBook(route.book!, target?.version ?? target?.edition ?? 0).then(
-				(b) => {
-					if (!live) return;
-					// A book folded into another opens as that book.
-					if (b.id !== route.book) return go({ list: { kind: "book", id: b.id }, book: b.id }, { replace: true });
-					// A part's chapter fetched on its own keeps its html when the rest of the book arrives.
-					setBook((prev) =>
-						prev && prev.id === b.id
-							? {
-									...b,
-									chapters: b.chapters.map((c) =>
-										c.html !== undefined ? c : { ...c, html: prev.chapters.find((p) => p.key === c.key && p.edition === c.edition)?.html },
-									),
-								}
-							: b,
-					);
-				},
-				() => undefined,
-			);
-		// The open chapter is already on screen, so the rest of its book can wait until the page is idle.
-		let cancel: (() => void) | undefined;
-		if (book?.id === route.book) cancel = whenIdle(fetchBook);
-		else fetchBook();
+		loadBook(route.book, wanted, route.chapter).then(
+			(b) => {
+				if (!live) return;
+				asked.current = version;
+				// A book folded into another opens as that book.
+				if (b.id !== route.book) return go({ list: { kind: "book", id: b.id }, book: b.id }, { replace: true });
+				// A chapter already on the page keeps its words while it is the same.
+				setBook((prev) =>
+					prev && prev.id === b.id
+						? {
+								...b,
+								chapters: b.chapters.map((c) =>
+									c.html !== undefined ? c : { ...c, html: prev.chapters.find((p) => p.key === c.key && p.edition === c.edition)?.html },
+								),
+							}
+						: b,
+				);
+			},
+			() => undefined,
+		);
 		return () => {
 			live = false;
-			cancel?.();
 		};
-	}, [route.book, book, go]);
+	}, [route.book, route.chapter, book, go]);
 
-	// A part's chapter arrives when it is opened, because a whole book in parts runs to hundreds of pages.
-	const missing = current && chapter && chapter.html === undefined && chapter.book ? `${current.id}|${chapter.key}` : "";
+	// A chapter's words arrive when it is opened, and those of the next while it is read.
+	const missing = current && chapter && chapter.html === undefined ? `${current.id}|${chapter.key}` : "";
 	useEffect(() => {
-		if (!missing || !current || !chapter?.book) return;
-		const edition = current.parts?.find((p) => p.id === chapter.book)?.edition ?? 0;
+		if (!missing || !current || !chapter) return;
 		let live = true;
-		loadHtml(chapter.book, edition, chapter.title).then(
+		loadChapter(current, chapter).then(
 			(html) => {
 				if (!live) return;
 				setBook((b) => (b && b.id === current.id ? { ...b, chapters: b.chapters.map((c) => (c.key === chapter.key ? { ...c, html } : c)) } : b));
@@ -175,18 +184,24 @@ export function App({ boot }: { boot: Boot }) {
 			live = false;
 		};
 	}, [missing, current, chapter]);
-
+	const following = current && chapter?.html !== undefined ? current.chapters[current.chapters.indexOf(chapter) + 1] : undefined;
 	useEffect(() => {
-		if (!current || marks[current.id]) return;
+		if (!current || !following || following.html !== undefined) return;
+		return whenIdle(() => void loadChapter(current, following).catch(() => undefined));
+	}, [current, following]);
+
+	const unmarked = route.book && !marks[route.book] ? route.book : "";
+	useEffect(() => {
+		if (!unmarked) return;
 		let live = true;
-		loadMarks(current.id).then(
-			(m) => live && setMarks((all) => ({ ...all, ...m.parts, [current.id]: m })),
+		loadMarks(unmarked).then(
+			(m) => live && setMarks((all) => ({ ...all, ...m.parts, [unmarked]: m })),
 			() => undefined,
 		);
 		return () => {
 			live = false;
 		};
-	}, [current, marks]);
+	}, [unmarked]);
 
 	useEffect(() => {
 		if (route.list.kind !== "latest" || latest) return;
@@ -194,18 +209,23 @@ export function App({ boot }: { boot: Boot }) {
 	}, [route.list.kind, latest]);
 
 	const q = route.list.kind === "search" ? route.list.q : "";
+	const answered = found?.q === q;
 	useEffect(() => {
-		if (!q) {
-			setHits(null);
-			return;
-		}
+		if (!q || answered) return;
 		const control = new AbortController();
-		const t = setTimeout(() => searchLibrary(q, control.signal).then(setHits, () => undefined), 120);
+		const t = setTimeout(
+			() =>
+				searchLibrary(q, control.signal).then(
+					(hits) => setFound({ q, hits }),
+					() => undefined,
+				),
+			typingPause(q),
+		);
 		return () => {
 			clearTimeout(t);
 			control.abort();
 		};
-	}, [q]);
+	}, [q, answered]);
 
 	// The open chapter's facts arrive while the reader reads, so a note opens at once.
 	useEffect(() => {
@@ -382,6 +402,7 @@ export function App({ boot }: { boot: Boot }) {
 							collections={media.found?.collections.map((c) => c.name) ?? []}
 							scope={boot.scope}
 							onChanged={changed}
+							onSaved={media.saved}
 							onLarge={onLarge}
 						/>
 					</>
@@ -394,7 +415,7 @@ export function App({ boot }: { boot: Boot }) {
 							book={current}
 							marks={current ? marks : undefined}
 							latest={latest}
-							hits={hits}
+							hits={q && found ? found.hits : null}
 							media={media.found?.items}
 							query={query}
 							onQuery={onQuery}

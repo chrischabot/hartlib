@@ -1,6 +1,8 @@
 // Books: reports and studies, each one volume revised one chapter at a time as editions. A correction is a
 // new edition of the book it corrects, never a book of its own.
-import { type Env, indexSemantic, indexText, json, type Lane, logEvent, need, nextId, refuse } from "./core";
+import { type Env, eventOf, indexing, json, type Lane, need, nextId, refuse, unindexing } from "./core";
+import { bookText, puttingAway } from "./editions";
+import { bookItems, chapterItem, indexSemantic, unindexSemantic } from "./meaning";
 import { attachedTo, missingMedia } from "./media";
 import { mediaLine } from "./media-find";
 import type { BookData } from "./records";
@@ -32,64 +34,75 @@ export async function getBook(env: Env, id: string): Promise<BookRow | null> {
 	return env.DB.prepare("SELECT * FROM books WHERE id = ?").bind(id).first<BookRow>();
 }
 
-export async function bookText(env: Env, id: string, edition: number): Promise<string> {
-	const row = await env.DB.prepare("SELECT text FROM book_text WHERE book_id = ? AND edition = ?").bind(id, edition).first<{ text: string }>();
-	if (!row) return refuse(`${id} has no edition ${edition}`);
-	return row.text;
+/** The chapters of each of a book's parts as they stand now, by the part's id. */
+async function chaptersOfParts(env: Env, id: string): Promise<Map<string, Map<string, string>>> {
+	const rows = await env.DB.prepare(
+		"SELECT b.id, t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition WHERE b.part_of = ? AND b.folded_into IS NULL",
+	)
+		.bind(id)
+		.all<{ id: string; text: string }>();
+	return new Map(rows.results.map((row) => [row.id, splitChapters(row.text)]));
+}
+
+export interface Holder {
+	book: BookRow;
+	chapter: string;
+	/** The chapters of the stored book that holds it. */
+	chapters: Map<string, string>;
 }
 
 /** Which stored book holds a chapter: in a book in parts, one asked for as "Part title / Chapter", or by a heading only a part has. */
-async function holderOf(env: Env, book: BookRow, parts: BookRow[], chapter: string, edition = book.edition): Promise<{ book: BookRow; chapter: string }> {
+async function holderOf(env: Env, book: BookRow, parts: BookRow[], chapter: string, edition = book.edition): Promise<Holder> {
 	const slash = chapter.indexOf(" / ");
 	const named = slash > 0 ? parts.find((p) => p.title === chapter.slice(0, slash) || p.id === chapter.slice(0, slash)) : undefined;
-	if (named) return { book: named, chapter: chapter.slice(slash + 3) };
-	if (parts.length && !splitChapters(await bookText(env, book.id, edition)).has(chapter)) {
-		for (const part of parts) if (splitChapters(await bookText(env, part.id, part.edition)).has(chapter)) return { book: part, chapter };
+	if (named) return { book: named, chapter: chapter.slice(slash + 3), chapters: splitChapters(await bookText(env, named.id, named.edition)) };
+	const chapters = splitChapters(await bookText(env, book.id, edition));
+	if (parts.length && !chapters.has(chapter)) {
+		const theirs = await chaptersOfParts(env, book.id);
+		const part = parts.find((p) => theirs.get(p.id)?.has(chapter));
+		if (part) return { book: part, chapter, chapters: theirs.get(part.id)! };
 	}
-	return { book, chapter };
+	return { book, chapter, chapters };
 }
 
 /** A chapter that exists now, in the stored book that holds it. */
-export async function chapterAt(env: Env, id: string, chapter: string): Promise<{ book: BookRow; chapter: string }> {
-	const book = await getBook(env, id);
+export async function chapterAt(env: Env, id: string, chapter: string): Promise<Holder> {
+	const [book, parts] = await Promise.all([getBook(env, id), partsOf(env, id)]);
 	if (!book) return refuse(`no book ${id}`);
 	if (book.folded_into) refuse(`${book.id} was folded into ${book.folded_into}; use that book`);
 	if (!chapter) refuse("name the chapter, by its heading");
-	const holder = await holderOf(env, book, await partsOf(env, id), chapter);
-	const chapters = splitChapters(await bookText(env, holder.book.id, holder.book.edition));
-	if (!chapters.has(holder.chapter)) refuse(`${holder.book.id} has no chapter "${holder.chapter}". Its chapters are: ${[...chapters.keys()].join(", ")}`);
+	const holder = await holderOf(env, book, parts, chapter);
+	if (!holder.chapters.has(holder.chapter))
+		refuse(`${holder.book.id} has no chapter "${holder.chapter}". Its chapters are: ${[...holder.chapters.keys()].join(", ")}`);
 	return holder;
 }
 
-async function refuseMissingMedia(env: Env, text: string): Promise<void> {
-	const missing = await missingMedia(env, embeds(text));
-	if (missing.length) refuse(`the text places media that does not exist: ${missing.join(" ")}. Add the file first with media, action upload`);
+/** Refuses a text that cites a fact, or shows a picture, that the library does not have. */
+async function refuseMissing(env: Env, text: string): Promise<void> {
+	const [facts, media] = await Promise.all([missingFacts(env, [...footnotes(text)]), missingMedia(env, embeds(text))]);
+	if (facts.length) refuse(`footnotes cite facts that do not exist: ${facts.join(" ")}`);
+	if (media.length) refuse(`the text places media that does not exist: ${media.join(" ")}. Add the file first with media, action upload`);
 }
 
+const LISTED = "id IN (SELECT value FROM json_each(?))";
+
 async function missingFacts(env: Env, ids: string[]): Promise<string[]> {
-	const known = new Set<string>();
-	for (const part of chunks(ids)) {
-		const rows = await env.DB.prepare(`SELECT id FROM facts WHERE id IN (${part.map(() => "?").join(",")})`)
-			.bind(...part)
-			.all<{ id: string }>();
-		for (const row of rows.results) known.add(row.id);
-	}
+	if (!ids.length) return [];
+	const rows = await env.DB.prepare(`SELECT id FROM facts WHERE ${LISTED}`).bind(JSON.stringify(ids)).all<{ id: string }>();
+	const known = new Set(rows.results.map((row) => row.id));
 	return ids.filter((id) => !known.has(id)).sort();
 }
 
-export async function indexBook(
-	env: Env,
-	ctx: ExecutionContext | undefined,
-	book: { id: string; title: string; kind: string },
-	text: string,
-	only?: string,
-): Promise<void> {
-	const chapters = splitChapters(text);
-	for (const [name, body] of chapters) {
-		if (only && name !== only) continue;
-		await indexText(env, "book", book.id, name, `${book.title}: ${name}`, body);
-	}
-	indexSemantic(env, ctx, `book-${book.id}.md`, `# ${book.title}\n\nBook ${book.id} (${book.kind}).\n\n${text}`);
+/** Entries for a book's chapters, or for those named, in the full-text index. */
+export const chapterEntries = (env: Env, book: { id: string; title: string }, text: string, only?: Set<string>): D1PreparedStatement[] =>
+	[...splitChapters(text)]
+		.filter(([name]) => !only || only.has(name))
+		.flatMap(([name, body]) => indexing(env, "book", book.id, name, `${book.title}: ${name}`, body));
+
+/** Puts a book where both searches find it. */
+export async function indexBook(env: Env, ctx: ExecutionContext | undefined, book: { id: string; title: string; kind: string }, text: string): Promise<void> {
+	for (const some of chunks(chapterEntries(env, book, text), 30)) await env.DB.batch(some);
+	for (const { name, content } of bookItems(book, text)) indexSemantic(env, ctx, name, content);
 }
 
 export interface NewBookArgs {
@@ -112,9 +125,7 @@ export async function fileBook(env: Env, lane: Lane, args: NewBookArgs, ctx?: Ex
 	}
 	if (!KINDS.has(args.kind) || !args.title) refuse(`a new book needs kind (one of ${[...KINDS].join(", ")}) and title`);
 	const text = args.text ?? "";
-	const missing = await missingFacts(env, [...footnotes(text)]);
-	if (missing.length) refuse(`footnotes cite facts that do not exist: ${missing.join(" ")}`);
-	await refuseMissingMedia(env, text);
+	await refuseMissing(env, text);
 	const chapters = splitChapters(text);
 	if (!chapters.has("Abstract")) refuse("a book needs an abstract: a chapter headed '## Abstract'");
 	const statements = chapters
@@ -135,6 +146,8 @@ export async function fileBook(env: Env, lane: Lane, args: NewBookArgs, ctx?: Ex
 
 	const id = await nextId(env, "B");
 	const data: Record<string, unknown> = {};
+	const named = { id, title: args.title, kind: args.kind };
+	// The book, its chapters in the index and its line in the log are filed together or not at all.
 	await env.DB.batch([
 		env.DB.prepare("INSERT INTO books (id, kind, title, edition, lane, family, date, inquiry, data) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)").bind(
 			id,
@@ -146,10 +159,16 @@ export async function fileBook(env: Env, lane: Lane, args: NewBookArgs, ctx?: Ex
 			args.inquiry ?? null,
 			JSON.stringify(data),
 		),
-		env.DB.prepare("INSERT INTO book_text (book_id, edition, text, lane, date, note) VALUES (?, 1, ?, ?, ?, 'filed')").bind(id, text, lane.name, today()),
+		env.DB.prepare("INSERT INTO book_text (book_id, edition, text, size, lane, date, note) VALUES (?1, 1, ?2, length(?2), ?3, ?4, 'filed')").bind(
+			id,
+			text,
+			lane.name,
+			today(),
+		),
+		...chapterEntries(env, named, text),
+		eventOf(env, lane, "book", id, { kind: args.kind }),
 	]);
-	await indexBook(env, ctx, { id, title: args.title, kind: args.kind }, text);
-	await logEvent(env, lane, "book", id, { kind: args.kind });
+	for (const { name, content } of bookItems(named, text)) indexSemantic(env, ctx, name, content);
 	const proposed = await countProposed(env, text);
 	return (
 		`${id} filed (${args.kind}, edition 1)` +
@@ -158,14 +177,10 @@ export async function fileBook(env: Env, lane: Lane, args: NewBookArgs, ctx?: Ex
 }
 
 async function countProposed(env: Env, text: string): Promise<number> {
-	let count = 0;
-	for (const part of chunks([...footnotes(text)])) {
-		const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM facts WHERE status = 'proposed' AND id IN (${part.map(() => "?").join(",")})`)
-			.bind(...part)
-			.first<{ n: number }>();
-		count += row?.n ?? 0;
-	}
-	return count;
+	const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM facts WHERE status = 'proposed' AND ${LISTED}`)
+		.bind(JSON.stringify([...footnotes(text)]))
+		.first<{ n: number }>();
+	return row?.n ?? 0;
 }
 
 export interface ReviseArgs {
@@ -191,11 +206,7 @@ export async function reviseBook(env: Env, lane: Lane, args: ReviseArgs, ctx?: E
 	if (args.base_edition !== book.edition) {
 		refuse(`${book.id} is at edition ${book.edition}, not ${args.base_edition}. Read the current edition and start again`);
 	}
-	const missing = await missingFacts(env, [...footnotes(args.text)]);
-	if (missing.length) refuse(`footnotes cite facts that do not exist: ${missing.join(" ")}`);
-	await refuseMissingMedia(env, args.text);
-
-	const current = await bookText(env, book.id, book.edition);
+	const [current] = await Promise.all([bookText(env, book.id, book.edition), refuseMissing(env, args.text)]);
 	const chapters = splitChapters(current);
 	const exists = chapters.has(args.chapter);
 	if ((args.remove || (args.after !== undefined && !args.text?.trim())) && !exists)
@@ -248,40 +259,36 @@ export async function reviseBook(env: Env, lane: Lane, args: ReviseArgs, ctx?: E
 		delete data.needs_revision[args.chapter];
 		if (!Object.keys(data.needs_revision).length) delete data.needs_revision;
 	}
-	// The body and catalogue head advance together. A simultaneous review also changes data.
-	const [, updated] = await env.DB.batch([
-		env.DB.prepare("INSERT INTO book_text (book_id,edition,text,lane,date,note) SELECT id,?,?,?,?,? FROM books WHERE id=? AND edition=? AND data=?").bind(
-			edition,
-			next,
-			lane.name,
-			today(),
-			`chapter "${args.chapter}" ${args.remove ? "removed" : !exists ? "added" : args.text?.trim() ? "revised" : "moved"}`,
-			book.id,
-			book.edition,
-			book.data,
-		),
-		env.DB.prepare("UPDATE books SET edition=?,data=? WHERE id=? AND edition=? AND data=?").bind(
-			edition,
-			JSON.stringify(data),
-			book.id,
-			book.edition,
-			book.data,
-		),
-	]);
-	if (!updated!.meta.changes) refuse(`${book.id} changed during revision. Read the current edition and retry`);
-	await indexBook(env, ctx, book, next, args.chapter);
-	await logEvent(env, lane, "revise", book.id, { edition, chapter: args.chapter, dropped, note: args.note });
-	const detached = args.remove
-		? (await env.DB.prepare("DELETE FROM attachments WHERE book = ? AND chapter = ? RETURNING media").bind(book.id, args.chapter).all<{ media: string }>())
-				.results
-		: [];
+	const did = args.remove ? "removed" : !exists ? "added" : args.text?.trim() ? "revised" : "moved";
+	// All of it happens or none does. If the book, or a review of it, changed in the meantime then there is no text to
+	// insert, and a missing text is refused by the table.
+	const detaching = args.remove ? [env.DB.prepare("DELETE FROM attachments WHERE book = ? AND chapter = ? RETURNING media").bind(book.id, args.chapter)] : [];
+	const done = await env.DB.batch<{ media: string }>([
+		...detaching,
+		env.DB.prepare(
+			"INSERT INTO book_text (book_id,edition,text,size,lane,date,note) VALUES (?1,?2,(SELECT ?3 FROM books WHERE id=?1 AND edition=?7 AND data=?8),length(?3),?4,?5,?6)",
+		).bind(book.id, edition, next, lane.name, today(), `chapter "${args.chapter}" ${did}`, book.edition, book.data),
+		env.DB.prepare("UPDATE books SET edition=?,data=? WHERE id=?").bind(edition, JSON.stringify(data), book.id),
+		...(await puttingAway(env, book.id, book.edition, current)),
+		...(args.remove ? unindexing(env, [book.id], args.chapter) : chapterEntries(env, book, next, new Set([args.chapter]))),
+		eventOf(env, lane, "revise", book.id, { edition, chapter: args.chapter, dropped, note: args.note }),
+	]).catch((error) => {
+		if (/constraint/i.test(String(error))) refuse(`${book.id} changed during revision. Read the current edition and retry`);
+		throw error;
+	});
+	if (args.remove) {
+		const gone = unindexSemantic(env, [chapterItem(book.id, args.chapter)]);
+		if (ctx) ctx.waitUntil(gone);
+		else await gone;
+	} else for (const { name, content } of bookItems(book, next, args.chapter)) indexSemantic(env, ctx, name, content);
+	const detached = args.remove ? done[0]!.results : [];
 	const loose = detached.length ? `; ${detached.map((row) => row.media).join(" ")} stood under it and can be attached to another chapter` : "";
-	return `${book.id} is now at edition ${edition}; chapter "${args.chapter}" ${args.remove ? "removed" : !exists ? "added" : args.text?.trim() ? "revised" : "moved"}${loose}`;
+	return `${book.id} is now at edition ${edition}; chapter "${args.chapter}" ${did}${loose}`;
 }
 
 type BookVerdict = { result: string; edition: number; lane: string; date: string; note?: string };
 
-export function verdictAtEdition(data: { results?: BookVerdict[]; result?: BookVerdict }, edition: number) {
+function verdictAtEdition(data: { results?: BookVerdict[]; result?: BookVerdict }, edition: number) {
 	return (data.results ?? (data.result ? [data.result] : [])).filter((review) => review.edition <= edition).at(-1);
 }
 
@@ -290,30 +297,40 @@ export async function readBook(
 	id: string,
 	opts: { edition?: number; chapter?: string; abstract?: boolean; review_notes?: boolean },
 ): Promise<string> {
-	const book = await getBook(env, id);
-	if (!book) return refuse(`no book ${id}`);
-	const parts = await partsOf(env, book.id);
+	const [found, parts] = await Promise.all([getBook(env, id), partsOf(env, id)]);
+	if (!found) return refuse(`no book ${id}`);
+	let book = found;
+	let text = "";
+	let chapters: Map<string, string>;
 	if (opts.chapter && parts.length) {
 		const holder = await holderOf(env, book, parts, opts.chapter, opts.edition);
-		if (holder.book.id !== book.id) return readBook(env, holder.book.id, { ...opts, edition: undefined, chapter: holder.chapter });
+		if (holder.book.id !== book.id) opts = { ...opts, edition: undefined, chapter: holder.chapter };
+		({ book, chapters } = holder);
+	} else {
+		text = await bookText(env, id, opts.edition ?? book.edition);
+		chapters = splitChapters(text);
 	}
 	const data = json<BookData>(book.data, {});
 	const edition = opts.edition ?? book.edition;
-	const text = await bookText(env, id, edition);
-	const chapters = splitChapters(text);
+	const compact = opts.chapter !== undefined && !opts.review_notes;
+	const body = opts.chapter === undefined ? text : (chapters.get(opts.chapter) ?? "");
+	const outline = Boolean(opts.abstract) || (opts.chapter === undefined && (text.length > 60_000 || parts.length > 0));
+	const [whole, stale, shown, contents] = await Promise.all([
+		book.part_of ? getBook(env, book.part_of) : null,
+		staleFootnotes(env, compact ? body : text || [...chapters.values()].join("\n")),
+		outline ? [] : shownWith(env, book.id, body, opts.chapter),
+		outline && parts.length && book.id === id ? chaptersOfParts(env, id) : null,
+	]);
 	const head = [
 		`${book.id}  ${book.title}`,
 		...(book.part_of
-			? [
-					`part ${book.position ?? "?"} of ${book.part_of}, ${(await getBook(env, book.part_of))?.title ?? ""}: revise this part's chapters here, against this part's edition`,
-				]
+			? [`part ${book.position ?? "?"} of ${book.part_of}, ${whole?.title ?? ""}: revise this part's chapters here, against this part's edition`]
 			: []),
 		`${book.kind}, edition ${edition}${edition !== book.edition ? ` (current is ${book.edition})` : ""}; by ${book.lane} (${book.family}), ${book.date}${book.inquiry ? `; inquiry ${book.inquiry}` : ""}`,
 	];
 	if (book.folded_into) head.push(`FOLDED INTO ${book.folded_into}: this correction's substance is in that book's later editions; read ${book.folded_into}`);
 	if (data.corrected_by?.length) head.push(`corrections filed separately and not yet folded in: ${data.corrected_by.join(" ")}`);
 	if (data.folded?.length) head.push(`folded in: ${data.folded.map((f) => `${f.book} at edition ${f.edition}`).join(", ")}`);
-	const compact = opts.chapter !== undefined && !opts.review_notes;
 	const verdict = verdictAtEdition(data, edition);
 	if (verdict)
 		head.push(
@@ -336,17 +353,10 @@ export async function readBook(
 				head.push(`Check every citation of ${p.related_fact}: ${p.occurrences.map((o) => `${o.chapter} lines ${o.lines.join(",")}`).join("; ")}`);
 		}
 
-	const stale = await staleFootnotes(env, compact ? (chapters.get(opts.chapter!) ?? "") : text);
 	if (stale.length) head.push(`cited facts no longer served or past review: ${stale.join(" ")}`);
 
-	const contents: string[] = [];
-	for (const p of parts) {
-		const own = splitChapters(await bookText(env, p.id, p.edition));
-		contents.push(`  Part ${p.position ?? ""}: ${p.title} (${p.id}, edition ${p.edition})`);
-		for (const [name, body] of own) contents.push(`    ${p.title} / ${name} (${body.length} characters)`);
-	}
-	if (opts.abstract || (opts.chapter === undefined && (text.length > 60_000 || parts.length))) {
-		const list = [...chapters.entries()].map(([name, body]) => `  ${name} (${body.length} characters)`);
+	if (outline) {
+		const list = (from: Map<string, string>, indent: string): string[] => [...from].map(([name, text]) => `${indent}${name} (${text.length} characters)`);
 		return [
 			...head,
 			"",
@@ -354,16 +364,31 @@ export async function readBook(
 			(chapters.get("Abstract") ?? "").trim(),
 			"",
 			'Chapters (read one with chapter; a part\'s chapter as "Part title / Chapter"):',
-			...list,
-			...contents,
+			...list(chapters, "  "),
+			...(contents
+				? parts.flatMap((p) => [
+						`  Part ${p.position ?? ""}: ${p.title} (${p.id}, edition ${p.edition})`,
+						...list(contents.get(p.id) ?? new Map(), `    ${p.title} / `),
+					])
+				: []),
 		].join("\n");
 	}
 	if (opts.chapter !== undefined) {
-		const body = chapters.get(opts.chapter);
-		if (body === undefined) return refuse(`${id} has no chapter "${opts.chapter}". Its chapters are: ${[...chapters.keys()].join(", ")}`);
-		return [...head, "", `## ${opts.chapter}`, "", body.trim(), ...(await shownWith(env, book.id, body, opts.chapter))].join("\n");
+		if (!chapters.has(opts.chapter)) return refuse(`${book.id} has no chapter "${opts.chapter}". Its chapters are: ${[...chapters.keys()].join(", ")}`);
+		return [...head, "", `## ${opts.chapter}`, "", body.trim(), ...shown].join("\n");
 	}
-	return [...head, "", text, ...(await shownWith(env, book.id, text))].join("\n");
+	return [...head, "", text, ...shown].join("\n");
+}
+
+/** Which chapter a page of evidence belongs to, and the facts it cites, for one who has already read its text. */
+export async function citedIn(env: Env, id: string, chapter: string, edition?: number): Promise<{ named: string; ids: string[] }> {
+	const [book, parts] = await Promise.all([getBook(env, id), partsOf(env, id)]);
+	if (!book) return refuse(`no book ${id}`);
+	const holder = await holderOf(env, book, parts, chapter, edition);
+	const text = holder.chapters.get(holder.chapter);
+	if (text === undefined) return refuse(`${id} has no chapter "${chapter}". Its chapters are: ${[...holder.chapters.keys()].join(", ")}`);
+	const at = holder.book.id === id ? (edition ?? book.edition) : holder.book.edition;
+	return { named: `${holder.book.id}  ${holder.book.title}, edition ${at}, chapter "${holder.chapter}"`, ids: [...footnotes(text)] };
 }
 
 /** What a reader of the page sees beside its words, for an agent that is given only the words. */
@@ -378,19 +403,19 @@ async function shownWith(env: Env, book: string, text: string, chapter?: string)
 }
 
 async function staleFootnotes(env: Env, text: string): Promise<string[]> {
-	const out: string[] = [];
-	for (const part of chunks([...footnotes(text)])) {
-		const rows = await env.DB.prepare(
-			`SELECT id, status, review_by FROM facts WHERE id IN (${part.map(() => "?").join(",")}) AND (status IN ('retired','contested') OR (status='proposed' AND EXISTS (SELECT 1 FROM json_each(data,'$.verdicts') v WHERE json_extract(v.value,'$.verdict') NOT IN ('supported','could_not_check'))) OR (review_by IS NOT NULL AND review_by < ?))`,
-		)
-			.bind(...part, today())
-			.all<{ id: string; status: string; review_by: string | null }>();
-		for (const row of rows.results)
-			out.push(
+	const cited = [...footnotes(text)];
+	if (!cited.length) return [];
+	const rows = await env.DB.prepare(
+		`SELECT id, status, review_by FROM facts WHERE ${LISTED} AND (status IN ('retired','contested') OR (status='proposed' AND EXISTS (SELECT 1 FROM json_each(data,'$.verdicts') v WHERE json_extract(v.value,'$.verdict') NOT IN ('supported','could_not_check'))) OR (review_by IS NOT NULL AND review_by < ?))`,
+	)
+		.bind(JSON.stringify(cited), today())
+		.all<{ id: string; status: string; review_by: string | null }>();
+	return rows.results
+		.map(
+			(row) =>
 				`${row.id} (${row.status === "proposed" && (!row.review_by || row.review_by >= today()) ? "returned" : row.status === "checked" || row.status === "proposed" ? "past review date" : row.status})`,
-			);
-	}
-	return out.sort();
+		)
+		.sort();
 }
 
 export async function listBooks(env: Env, args: { kind?: string; lane?: string; inquiry?: string }): Promise<string> {
@@ -408,10 +433,18 @@ export async function listBooks(env: Env, args: { kind?: string; lane?: string; 
 		where.push("inquiry = ?");
 		binds.push(args.inquiry);
 	}
-	const rows = await env.DB.prepare(`SELECT * FROM books WHERE ${where.join(" AND ")} ORDER BY id`)
-		.bind(...binds)
-		.all<BookRow>();
-	const partRows = (await env.DB.prepare("SELECT * FROM books WHERE part_of IS NOT NULL AND folded_into IS NULL ORDER BY position, id").all<BookRow>()).results;
+	// A book's data also holds every revision and review it ever had, which this list does not show.
+	const [rows, bound] = await Promise.all([
+		env.DB.prepare(
+			`SELECT id,kind,title,edition,lane,json_object('result',json_extract(data,'$.result'),'closed',json_extract(data,'$.closed'),'needs_revision',json_extract(data,'$.needs_revision'),'corrected_by',json_extract(data,'$.corrected_by')) AS data FROM books WHERE ${where.join(" AND ")} ORDER BY id`,
+		)
+			.bind(...binds)
+			.all<BookRow>(),
+		env.DB.prepare(
+			"SELECT id,part_of,position,edition,title FROM books WHERE part_of IS NOT NULL AND folded_into IS NULL ORDER BY position, id",
+		).all<BookRow>(),
+	]);
+	const partRows = bound.results;
 	const lines = rows.results.flatMap((b) => {
 		const data = json<BookData>(b.data, {});
 		const marks = [

@@ -130,6 +130,17 @@ class StandIn(Temporary):
         return ("file", "book", "--id", "B0001", "--chapter", "Approval and reporting", "--base-edition", edition,
                 "--file", self.write("chapter.md", text), *more)
 
+    def test_a_long_source_is_read_page_by_page(self) -> None:
+        copy = self.folder / "sources" / "S0001.txt"
+        copy.write_text(copy.read_text(encoding="utf-8") + "\n" + "The ferry crosses at noon. " * 3000 + "Last words.", encoding="utf-8")
+        first = self.hl("read", "S0001").stdout
+        self.assertIn("Continue with --offset 60000.", first)
+        self.assertNotIn("Last words.", first)
+        second = self.hl("read", "S0001", "--offset", "60000").stdout
+        self.assertIn("This is its last page.", second)
+        self.assertIn("Last words.", second)
+        self.assert_refused("is past its end", "read", "S0001", "--offset", "900000")
+
     def test_revision_against_another_edition_is_refused(self) -> None:
         self.assert_refused("B0001 is at edition 1, not 2", *self.revise(2, "It asks first.[^F0001]\n"))
 

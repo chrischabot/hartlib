@@ -1,6 +1,6 @@
 // Shared types and the small operations everything else uses: lanes, ids, the event log, refusals.
 import type { ReadDesk } from "./read-desk";
-import { now, sha256 } from "./text";
+import { now, PART, sha256 } from "./text";
 
 export interface Env {
 	DB: D1Database;
@@ -28,7 +28,10 @@ interface AiSearchInstance {
 	}>;
 	items: {
 		upload(name: string, content: string | Blob): Promise<unknown>;
-		delete?(name: string): Promise<unknown>;
+		/** search finds the items whose name holds these characters. */
+		list(params: { search: string; per_page: number; page: number }): Promise<{ result: Array<{ id: string; key: string }> }>;
+		/** By the id the service gave it, not by its name. */
+		delete(id: string): Promise<unknown>;
 	};
 }
 
@@ -111,48 +114,34 @@ export async function peekLane(env: Env, key: string): Promise<Lane | null> {
 
 // --- full-text index
 
-/** An entry is found through search_rows, because the index can only be asked for words or for a row. */
+/** Stored pages have an index of their own, so that a search for a fact does not read through them. */
+export const isStoredPage = (kind: string): boolean => kind === "source" || kind === "specimen";
+
+/** An entry is found through search_rows, because an index can only be asked for words or for a row. */
 export function indexing(env: Env, kind: string, ref: string, part: string, title: string, body: string): D1PreparedStatement[] {
+	const table = isStoredPage(kind) ? "source_idx" : "search_idx";
+	const words = body.slice(0, PART);
 	return [
-		env.DB.prepare("DELETE FROM search_idx WHERE rowid = (SELECT row FROM search_rows WHERE ref = ? AND part = ?)").bind(ref, part),
-		// The next row is taken from both tables: while a new version of the Worker is rolled out, the old one still writes to the index alone.
-		env.DB.prepare(
-			"INSERT OR IGNORE INTO search_rows (row, ref, part) SELECT MAX(COALESCE((SELECT MAX(row) FROM search_rows), 0), COALESCE((SELECT MAX(rowid) FROM search_idx), 0)) + 1, ?, ?",
-		).bind(ref, part),
-		env.DB.prepare(
-			"INSERT INTO search_idx (rowid, kind, ref, part, title, body) SELECT row, ?, ref, part, ?, ? FROM search_rows WHERE ref = ? AND part = ?",
-		).bind(kind, title, body.slice(0, 400_000), ref, part),
+		env.DB.prepare(`DELETE FROM ${table} WHERE rowid = (SELECT row FROM search_rows WHERE ref = ? AND part = ?)`).bind(ref, part),
+		env.DB.prepare("INSERT OR IGNORE INTO search_rows (ref, part) VALUES (?, ?)").bind(ref, part),
+		isStoredPage(kind)
+			? env.DB.prepare("INSERT INTO source_idx (rowid, title, body) SELECT row, ?, ? FROM search_rows WHERE ref = ? AND part = ?").bind(title, words, ref, part)
+			: env.DB.prepare(
+					"INSERT INTO search_idx (rowid, kind, ref, part, title, body) SELECT row, ?, ref, part, ?, ? FROM search_rows WHERE ref = ? AND part = ?",
+				).bind(kind, title, words, ref, part),
 	];
 }
 
-/** Takes every entry of these records out of the index. */
-export function unindexing(env: Env, refs: string[]): D1PreparedStatement[] {
-	const list = JSON.stringify(refs);
+/** Takes these records out of the index: every entry of theirs, or the one for this part. */
+export function unindexing(env: Env, refs: string[], part?: string): D1PreparedStatement[] {
+	const which = `ref IN (SELECT value FROM json_each(?))${part === undefined ? "" : " AND part = ?"}`;
+	const binds = [JSON.stringify(refs), ...(part === undefined ? [] : [part])];
 	return [
-		env.DB.prepare("DELETE FROM search_idx WHERE rowid IN (SELECT row FROM search_rows WHERE ref IN (SELECT value FROM json_each(?)))").bind(list),
-		env.DB.prepare("DELETE FROM search_rows WHERE ref IN (SELECT value FROM json_each(?))").bind(list),
+		...["search_idx", "source_idx"].map((table) =>
+			env.DB.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT row FROM search_rows WHERE ${which})`).bind(...binds),
+		),
+		env.DB.prepare(`DELETE FROM search_rows WHERE ${which}`).bind(...binds),
 	];
-}
-
-export async function indexText(env: Env, kind: string, ref: string, part: string, title: string, body: string): Promise<void> {
-	await env.DB.batch(indexing(env, kind, ref, part, title, body));
-}
-
-export async function unindex(env: Env, ref: string): Promise<void> {
-	await env.DB.batch(unindexing(env, [ref]));
-}
-
-/** Semantic index, best effort: the catalogue is the record, this is a rebuildable view of it. */
-export function indexSemantic(env: Env, ctx: ExecutionContext | undefined, name: string, content: string): void {
-	if (!env.SEARCH || !content.trim()) return;
-	const work = env.SEARCH.items.upload(name, content.slice(0, 3_500_000)).catch(() => undefined);
-	if (ctx) ctx.waitUntil(work);
-}
-
-/** Takes entries out of the semantic index, and returns the names of those it could not. */
-export async function unindexSemantic(env: Env, names: string[]): Promise<string[]> {
-	const removed = await Promise.allSettled(names.map((name) => env.SEARCH?.items.delete?.(name)));
-	return names.filter((_, i) => removed[i]!.status === "rejected");
 }
 
 // --- idempotency
@@ -166,4 +155,27 @@ export async function once<T>(env: Env, lane: Lane, key: string | undefined, wor
 		.bind(lane.name, key, JSON.stringify(result), now())
 		.run();
 	return result;
+}
+
+/**
+ * Works through a list a few at a time, and answers in the list's order. After a fault nothing more is begun, and what
+ * was begun is finished before the fault is passed on.
+ */
+export async function severally<T, R>(items: T[], most: number, work: (item: T, i: number) => Promise<R>): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let next = 0;
+	let fault: { error: unknown } | undefined;
+	const worker = async (): Promise<void> => {
+		while (next < items.length && !fault) {
+			const i = next++;
+			try {
+				out[i] = await work(items[i]!, i);
+			} catch (error) {
+				fault ??= { error };
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(most, items.length) }, worker));
+	if (fault) throw fault.error;
+	return out;
 }

@@ -3,22 +3,23 @@
 import { DOCX, isPlainText, PDF, PPTX, XLSX } from "./file-types";
 import { decodeEntities, htmlToText } from "./text";
 
-/** What one file inside an Office document may unpack to. A small archive can be made to hold far more than it weighs. */
-const UNPACKED_LIMIT = 60_000_000;
+/** What the files read out of one Office document may unpack to, together. A small archive can be made to hold far more than it weighs, and the Worker has 128 MB for everything it is doing. */
+const UNPACKED_LIMIT = 30_000_000;
 const SHEET_ROWS = 5000;
 
 /** Whether documentText can read this type. */
 export const hasWords = (type: string): boolean => [PDF, DOCX, PPTX, XLSX].includes(type) || isPlainText(type);
 
-/** Throws when the file is damaged or locked. An empty answer is a document without words, such as a scan. */
-export async function documentText(bytes: ArrayBuffer, type: string): Promise<string> {
-	const text = await read(bytes, type);
+/** Throws when the file is damaged or locked. An empty answer is a document without words, such as a scan. A caller with no more use for the bytes says that they are spent, and a PDF is then not copied. */
+export async function documentText(bytes: ArrayBuffer, type: string, spent = false): Promise<string> {
+	const text = await read(bytes, type, spent);
 	// The database keeps no text past a NUL.
 	return text.replaceAll("\u0000", "").trim();
 }
 
-async function read(bytes: ArrayBuffer, type: string): Promise<string> {
-	if (type === PDF) return pdfText(bytes);
+async function read(bytes: ArrayBuffer, type: string, spent: boolean): Promise<string> {
+	// The PDF reader takes the buffer it is given for itself.
+	if (type === PDF) return pdfText(spent ? bytes : bytes.slice(0));
 	if (type === DOCX) return wordText(await unzip(bytes));
 	if (type === PPTX) return slidesText(await unzip(bytes));
 	if (type === XLSX) return workbookText(await unzip(bytes));
@@ -29,8 +30,7 @@ async function read(bytes: ArrayBuffer, type: string): Promise<string> {
 async function pdfText(bytes: ArrayBuffer): Promise<string> {
 	// Loaded when the first PDF arrives, because it is larger than the rest of the Worker.
 	const { extractText, getDocumentProxy } = await import("unpdf");
-	// The reader takes the buffer it is given, and the caller still has to store it.
-	const { text } = await extractText(await getDocumentProxy(new Uint8Array(bytes.slice(0))));
+	const { text } = await extractText(await getDocumentProxy(new Uint8Array(bytes)));
 	if (!text.some((page) => page.trim())) return "";
 	return text.map((page, i) => `[page ${i + 1}]\n${page.trim()}`).join("\n\n");
 }
@@ -57,6 +57,7 @@ async function unzip(buffer: ArrayBuffer): Promise<Archive> {
 		});
 		at += 46 + name + extra + comment;
 	}
+	let unpacked = 0;
 	return async (name) => {
 		const file = files.get(name);
 		if (!file) return "";
@@ -67,19 +68,22 @@ async function unzip(buffer: ArrayBuffer): Promise<Archive> {
 		const decoder = new TextDecoder();
 		const reader = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
 		let text = "";
-		let size = 0;
 		for (;;) {
 			const { done, value } = await reader.read();
 			if (done) return text + decoder.decode();
-			size += value.byteLength;
-			if (size > UNPACKED_LIMIT) throw new Error("it unpacks to more than the library will read");
+			unpacked += value.byteLength;
+			if (unpacked > UNPACKED_LIMIT) throw new Error("it unpacks to more than the library will read");
 			text += decoder.decode(value, { stream: true });
 		}
 	};
 }
 
+/** The patterns that find an attribute, each made once: a workbook asks for two in every cell. */
+const patterns = new Map<string, RegExp>();
 const attribute = (attributes: string, name: string): string | undefined => {
-	const found = attributes.match(new RegExp(`(?:^|[\\s:])${name}="([^"]*)"`))?.[1];
+	const pattern = patterns.get(name) ?? new RegExp(`(?:^|[\\s:])${name}="([^"]*)"`);
+	patterns.set(name, pattern);
+	const found = attributes.match(pattern)?.[1];
 	return found === undefined ? undefined : decodeEntities(found);
 };
 
@@ -256,28 +260,35 @@ async function workbookText(archive: Archive): Promise<string> {
 	});
 	const out: string[] = [];
 	for (const sheet of sheets) {
-		const rows = sheetRows(await archive(sheet.path), shared);
-		out.push(`## ${sheet.name}`, table(rows.slice(0, SHEET_ROWS)));
-		if (rows.length > SHEET_ROWS) out.push(`${rows.length - SHEET_ROWS} more rows are in the file.`);
+		const { rows, more } = sheetRows(await archive(sheet.path), shared);
+		out.push(`## ${sheet.name}`, table(rows));
+		if (more) out.push(`${more} more rows are in the file.`);
 	}
 	return joined(out.filter(Boolean));
 }
 
-function sheetRows(xml: string, shared: string[]): string[][] {
+/** The rows of a sheet that have something in them, as far as they are kept, and how many more there are. */
+function sheetRows(xml: string, shared: string[]): { rows: string[][]; more: number } {
 	const rows: string[][] = [];
+	let more = 0;
+	let row: string[] = [];
+	let filled = false;
 	let column = 0;
 	let type = "";
 	let value = "";
 	let inValue = false;
 	walk(xml, {
 		open: (name, attributes) => {
-			if (name === "row") rows.push([]);
-			else if (name === "c") {
+			if (name === "row") {
+				row = [];
+				filled = false;
+			} else if (name === "c") {
+				value = "";
+				if (rows.length === SHEET_ROWS) return;
 				// "AB12" is column 28. Empty cells are left out of the file, so the place comes from the name.
 				const letters = attribute(attributes, "r")?.match(/^[A-Z]+/)?.[0];
-				column = letters ? [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0) - 1 : (rows.at(-1)?.length ?? 0);
+				column = letters ? [...letters].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0) - 1 : row.length;
 				type = attribute(attributes, "t") ?? "";
-				value = "";
 			} else if (name === "v" || name === "t") inValue = true;
 		},
 		text: (text) => {
@@ -285,9 +296,15 @@ function sheetRows(xml: string, shared: string[]): string[][] {
 		},
 		close: (name) => {
 			if (name === "v" || name === "t") inValue = false;
-			else if (name === "c" && value && column < 200) rows.at(-1)![column] = type === "s" ? (shared[Number(value)] ?? "") : value;
+			else if (name === "c" && value) {
+				filled = true;
+				if (rows.length < SHEET_ROWS && column < 200) row[column] = type === "s" ? (shared[Number(value)] ?? "") : value;
+			} else if (name === "row" && filled) {
+				// A row written past its first columns has holes, which the table prints as empty cells.
+				if (rows.length === SHEET_ROWS) more++;
+				else if (row.length) rows.push(row);
+			}
 		},
 	});
-	// A row written past its first columns has holes, which the table prints as empty cells.
-	return rows.filter((row) => row.length);
+	return { rows, more };
 }

@@ -1,6 +1,6 @@
 // Links that move within the app without reloading it, while remaining real links: they work before the
 // script arrives, open in a new tab with a modifier, and read correctly to assistive technology.
-import { createContext, type MouseEvent, type ReactNode, useContext } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useRef } from "react";
 import { parseRoute, routeHref } from "./route";
 import type { Route } from "./types";
 
@@ -40,14 +40,24 @@ export function Nav({
 	replace?: boolean;
 }) {
 	const nav = useNav();
+	// A pointer on its way elsewhere crosses many links. One that stays is about to be pressed.
+	const resting = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const rest = (): void => {
+		clearTimeout(resting.current);
+		resting.current = setTimeout(() => nav.prefetch(to), 100);
+	};
+	const leave = (): void => clearTimeout(resting.current);
+	useEffect(() => () => clearTimeout(resting.current), []);
 	return (
 		<a
 			href={routeHref(to)}
 			className={className}
 			aria-label={label}
 			aria-current={current ? "page" : undefined}
-			onPointerEnter={() => nav.prefetch(to)}
-			onFocus={() => nav.prefetch(to)}
+			onPointerEnter={rest}
+			onPointerLeave={leave}
+			onFocus={rest}
+			onBlur={leave}
 			onClick={(event) => {
 				if (!plain(event)) return;
 				event.preventDefault();

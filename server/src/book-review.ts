@@ -1,6 +1,7 @@
 // Reviewing a book: a passage that fails, a result for the whole of it, and the author's closing note.
-import { bookText, getBook } from "./books";
+import { getBook } from "./books";
 import { type Env, json, type Lane, need, refuse } from "./core";
+import { bookText } from "./editions";
 import type { BookData, PassageReview } from "./records";
 import { splitChapters, today } from "./text";
 

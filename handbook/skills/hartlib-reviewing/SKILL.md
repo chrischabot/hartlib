@@ -54,7 +54,7 @@ If the request asks for a verdict on every fact, give one. Otherwise, if the lis
 
 ## Checking a fact
 
-For a long source, pass its ID and `around` with a short verbatim fragment to `read`. It returns surrounding text, the match count and offsets in that stored copy. Use `occurrence` to inspect a repeated passage. Read the full copy when the context omits an exception or the source uses different spacing or punctuation.
+For a long source, pass its ID and `around` with a short verbatim fragment to `read`. It returns surrounding text, the match count and offsets in that stored copy. Use `occurrence` to inspect a repeated passage. Read the full copy, following the offset each page gives to the last one, when the context omits an exception or the source uses different spacing or punctuation. A passage is "not in source" only when you have looked through every page.
 
 For each fact, `read` the library's copy of its source and look for the passage. Where the fact carries an attribute key and value, check the value as well as the sentence: every value in it must be in the cited source. A value that adds something the source does not say is the commonest fault in an otherwise accurate fact. Search the copy for a distinctive phrase from the quotation. Record one verdict with `review`:
 
@@ -147,7 +147,7 @@ Give a table of the items, one row each: the fact or passage, the verdict, and w
 
 ## Reviewing a chapter against its evidence
 
-Read the chapter at the edition you are judging. With `read`, pass `id`, `edition`, `chapter` and `evidence:true` to receive the text and a page of cited evidence. Follow the returned offset. For specific facts, pass up to 25 IDs in one `read(ids:[...])`; finish that batch before starting another. If the service returns a retry delay, resume with the outstanding IDs after the delay. `review_notes:true` expands the edition's passage history.
+Read the chapter at the edition you are judging. With `read`, pass `id`, `edition`, `chapter` and `evidence:true` to receive the text and a page of cited evidence. Follow the returned offset for the rest of the evidence; those pages hold facts only, so keep the text from the first. For specific facts, pass up to 25 IDs in one `read(ids:[...])`; finish that batch before starting another. If the service returns a retry delay, resume with the outstanding IDs after the delay. `review_notes:true` expands the edition's passage history.
 
 For each consequential clause compare the actor, action, outcome, scope, date and degree of certainty with its cited passage. A vendor illustration, an attempted request and a completed user run support different conclusions. For example, a count of access requests cannot establish a count of completed reads. Test exceptions and look at the neighboring sentences after a correction. Where a dated absence supports a current comparison, search for evidence filed since the search date.
 

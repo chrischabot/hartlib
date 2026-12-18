@@ -1,9 +1,9 @@
 // The file tool: one entrance for facts, evidence, books, chapters, parts and notes, told apart by what.
 import { z } from "zod";
 import { fileBook, reviseBook } from "./books";
-import { type Env, type Lane, Refusal, refuse } from "./core";
+import { type Env, type Lane, Refusal, refuse, severally } from "./core";
 import { fileNote } from "./desk";
-import { addEvidence, fileFact } from "./facts";
+import { addEvidence, fileFact, Quoted } from "./facts";
 import { batch, evidenceInput, factInput, idempotency, loose, parsed } from "./inputs";
 import { attachPart } from "./volumes";
 
@@ -40,17 +40,18 @@ export async function fileRecord(env: Env, lane: Lane, ctx: ExecutionContext, ar
 		case "facts": {
 			const list = parsed(args.facts, "facts", z.array(z.unknown()));
 			if (!list.length) return refuse("facts is a list of facts");
-			const lines: string[] = [];
+			const quoted = new Quoted(env);
 			let filed = 0;
-			for (const [i, item] of list.entries()) {
+			const lines = await severally(list, 4, async (item, i) => {
 				try {
-					lines.push(await fileFact(env, lane, parsed(item, "fact", factInput), args.batch, ctx));
+					const said = await fileFact(env, lane, parsed(item, "fact", factInput), args.batch, ctx, quoted);
 					filed++;
+					return said;
 				} catch (error) {
 					if (!(error instanceof Refusal)) throw error;
-					lines.push(`REFUSED (item ${i + 1}, "${String((item as { text?: unknown } | null)?.text ?? "").slice(0, 60)}"): ${error.message}`);
+					return `REFUSED (item ${i + 1}, "${String((item as { text?: unknown } | null)?.text ?? "").slice(0, 60)}"): ${error.message}`;
 				}
-			}
+			});
 			lines.push(`${filed} of ${list.length} filed`);
 			return lines.join("\n");
 		}

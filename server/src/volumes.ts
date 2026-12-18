@@ -1,6 +1,8 @@
 // How books are bound together: a correction folded into the book it corrects, and a large book made of parts.
-import { bookText, getBook, indexBook, partsOf } from "./books";
-import { type Env, json, type Lane, logEvent, need, refuse, unindex, unindexSemantic } from "./core";
+import { getBook, indexBook, partsOf } from "./books";
+import { type Env, json, type Lane, logEvent, need, refuse, unindexing } from "./core";
+import { bookText } from "./editions";
+import { unindexSemantic } from "./meaning";
 import type { BookData } from "./records";
 import { today } from "./text";
 
@@ -53,8 +55,8 @@ export async function foldBook(env: Env, lane: Lane, args: { book: string; fold:
 		await env.DB.prepare("UPDATE books SET folded_into = NULL WHERE id = ?").bind(folded.id).run();
 		refuse(`${into.id} changed while folding; retry`);
 	}
-	await unindex(env, folded.id);
-	await unindexSemantic(env, [`book-${folded.id}.md`]);
+	await env.DB.batch(unindexing(env, [folded.id]));
+	await unindexSemantic(env, [`book-${folded.id}`]);
 	await logEvent(env, lane, "fold", folded.id, { into: into.id, edition: into.edition, note: args.note });
 	return `${folded.id} folded into ${into.id} (edition ${into.edition}); it no longer appears on any shelf or in search`;
 }

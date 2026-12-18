@@ -28,7 +28,7 @@ export interface Chapter {
 	/** The edition and date at which this chapter last changed. */
 	edition: number;
 	date: string;
-	/** Rendered HTML. Absent in the boot payload for every chapter but the open one. */
+	/** Rendered HTML. An outline has it for one chapter, and each of the others is fetched when it is opened. */
 	html?: string;
 	facts: number;
 	revise?: string;
@@ -46,13 +46,10 @@ export interface Book {
 	lane: string;
 	family: string;
 	shelf: string;
-	verdict?: { result: string; edition: number; lane: string };
 	/** For a book in parts: its version and its parts in order. */
 	version?: number;
 	parts?: Array<{ id: string; title: string; edition: number }>;
 	chapters: Chapter[];
-	/** True when every chapter carries its html. */
-	complete: boolean;
 }
 
 /** What this reader has read in one book: the baseline edition and the edition at which each chapter was read. */

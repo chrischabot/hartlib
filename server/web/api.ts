@@ -1,5 +1,5 @@
 // The reading room's calls to its Worker, with the caches that make a second look instant.
-import type { Attached, Book, Excerpt, Fact, LatestItem, Marks, MediaDetail, MediaPage, SearchHit } from "./types";
+import type { Attached, Book, Chapter, Excerpt, Fact, LatestItem, Marks, MediaDetail, MediaPage, SearchHit } from "./types";
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 	const response = await fetch(path, { signal, credentials: "same-origin", headers: { Accept: "application/json" } });
@@ -24,18 +24,18 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 const books = new Map<string, Promise<Book>>();
 let render = "";
-/** The server renderer's version, which every cached book address carries. */
+/** The server renderer's version, which every cached chapter's address carries. */
 export function setRender(version: string): void {
 	render = version;
 }
 const facts = new Map<string, Fact>();
 
-/** A whole book at one edition. Editions never change, so each is fetched once and cached by the browser too. */
-export function loadBook(id: string, edition: number): Promise<Book> {
+/** A book's outline at one edition, with the words of the chapter that is wanted first. Asked for once, however many point at it. */
+export function loadBook(id: string, edition: number, open = ""): Promise<Book> {
 	const key = `${id}/${edition}`;
 	let pending = books.get(key);
 	if (!pending) {
-		pending = get<Book>(`/api/book/${id}/${edition}?r=${render}`);
+		pending = get<Book>(`/api/book/${id}/${edition}?c=${encodeURIComponent(open)}`);
 		pending.catch(() => books.delete(key));
 		books.set(key, pending);
 	}
@@ -43,12 +43,14 @@ export function loadBook(id: string, edition: number): Promise<Book> {
 }
 
 const html = new Map<string, Promise<string>>();
-/** One chapter of a part, fetched when it is opened inside its whole book. */
-export function loadHtml(id: string, edition: number, title: string): Promise<string> {
-	const key = `${id}/${edition}/${title}`;
+/** The words of a chapter, from the stored book that holds it. Those of an edition never change, so the browser keeps them too. */
+export function loadChapter(book: Book, chapter: Chapter): Promise<string> {
+	const id = chapter.book ?? book.id;
+	const edition = chapter.book ? (book.parts?.find((part) => part.id === id)?.edition ?? 0) : book.edition;
+	const key = `${id}/${edition}/${chapter.key}`;
 	let pending = html.get(key);
 	if (!pending) {
-		pending = get<{ html: string }>(`/api/html/${id}/${edition}?c=${encodeURIComponent(title)}&r=${render}`).then((r) => r.html);
+		pending = get<{ html: string }>(`/api/html/${id}/${edition}?c=${encodeURIComponent(chapter.key)}&r=${render}`).then((r) => r.html);
 		pending.catch(() => html.delete(key));
 		html.set(key, pending);
 	}
@@ -116,7 +118,7 @@ async function change<T>(method: string, path: string, body?: unknown): Promise<
 }
 
 export const loadMedia = (query: string, signal?: AbortSignal): Promise<MediaPage> => get<MediaPage>(`/api/media?${query}`, signal);
-export const loadItem = (id: string): Promise<MediaDetail> => get<MediaDetail>(`/api/media/${id}`);
+export const loadItem = (id: string, signal: AbortSignal): Promise<MediaDetail> => get<MediaDetail>(`/api/media/${id}`, signal);
 export const saveItem = (id: string, about: { title: string; description: string; collection: string; tags: string[] }): Promise<MediaDetail> =>
 	change("POST", `/api/media/${id}`, about);
 export const deleteItem = (id: string): Promise<{ said: string }> => change("DELETE", `/api/media/${id}`);

@@ -1,5 +1,6 @@
 // Checks the catalogue against itself: quotations in their stored copies, verdicts, footnotes.
-//   node scripts/check.mjs [--origin https://hartlib.example.com] [--keys-file PATH]
+// A quotation found sound before is passed over while its evidence is the same. --full looks at every one again.
+//   node scripts/check.mjs [--full] [--origin https://hartlib.example.com] [--keys-file PATH]
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,15 +18,19 @@ const key = JSON.parse(
 
 let after = "";
 let checked = 0;
+let read = 0;
 const problems = [];
 while (after !== null) {
-	const response = await fetch(`${origin}/admin/check?after=${after}&count=150`, { headers: { Authorization: `Bearer ${key}` } });
+	const response = await fetch(`${origin}/admin/check?after=${after}&count=150${args.includes("--full") ? "&full=1" : ""}`, {
+		headers: { Authorization: `Bearer ${key}` },
+	});
 	if (!response.ok) throw new Error(`HTTP ${response.status} ${await response.text()}`);
 	const page = await response.json();
 	checked += page.checked;
+	read += page.read;
 	problems.push(...page.problems);
 	after = page.next;
 }
 for (const problem of problems) console.log(`problem: ${problem}`);
-console.log(`${checked} facts checked, ${problems.length} problems`);
+console.log(`${checked} facts checked, against ${read} readings of a stored copy, ${problems.length} problems`);
 process.exit(problems.length ? 1 : 0);

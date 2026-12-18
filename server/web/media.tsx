@@ -148,15 +148,15 @@ function Shown({ item, onLarge }: { item: MediaDetail; onLarge: () => void }) {
 	return null;
 }
 
-function About({ item, collections, onSaved, onDone }: { item: MediaDetail; collections: string[]; onSaved: () => void; onDone: () => void }) {
+function About({ item, collections, onSaved, onDone }: { item: MediaDetail; collections: string[]; onSaved: (item: MediaDetail) => void; onDone: () => void }) {
 	const [problem, setProblem] = useState("");
 	const save = (event: FormEvent<HTMLFormElement>): void => {
 		event.preventDefault();
 		const form = new FormData(event.currentTarget);
 		const said = (name: string): string => String(form.get(name) ?? "");
 		saveItem(item.id, { title: said("title"), description: said("description"), collection: said("collection"), tags: said("tags").split(",") }).then(
-			() => {
-				onSaved();
+			(now) => {
+				onSaved(now);
 				onDone();
 			},
 			(error: Error) => setProblem(error.message),
@@ -256,6 +256,7 @@ export function MediaView(props: {
 	collections: string[];
 	scope: Boot["scope"];
 	onChanged: () => void;
+	onSaved: (item: MediaDetail) => void;
 	onLarge: (item: MediaItem) => void;
 }) {
 	const { route, item, scope, onChanged } = props;
@@ -332,7 +333,7 @@ export function MediaView(props: {
 							</p>
 						) : null}
 						{editing ? (
-							<About item={item} collections={props.collections} onSaved={onChanged} onDone={() => setEditing(false)} />
+							<About item={item} collections={props.collections} onSaved={props.onSaved} onDone={() => setEditing(false)} />
 						) : (
 							<>
 								<p className="media-said">

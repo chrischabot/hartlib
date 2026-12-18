@@ -56,10 +56,19 @@ test("a workbook's sheets are tables, with empty cells in their places", async (
 	expect(await read(workbook(), XLSX)).toBe("## Creatures\n\n| Name |  | Hit points |\n|---|---|---|\n| Reedmoth |  | 12 |");
 });
 
+test("of a long sheet the first rows are kept and the rest counted", async () => {
+	const rows = Array.from({ length: 5203 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><v>${i}</v></c></row>`).join("");
+	const file = workbook(`${rows}<row r="9999"><c r="A9999"/></row>`);
+	const text = await read(file, XLSX);
+	expect(text).toContain("| 4999 |");
+	expect(text).not.toContain("| 5000 |");
+	expect(text).toContain("203 more rows are in the file.");
+});
+
 test("a damaged file says so, and a file that unpacks without end is not followed", async () => {
 	await expect(read(slides().slice(0, 300), PPTX)).rejects.toThrow("not a complete Office file");
 	await expect(read(pdf("x").slice(0, 40), PDF)).rejects.toThrow();
-	await expect(read(zip({ "word/document.xml": " ".repeat(61_000_000) }), DOCX)).rejects.toThrow("unpacks to more");
+	await expect(read(zip({ "word/document.xml": " ".repeat(31_000_000) }), DOCX)).rejects.toThrow("unpacks to more");
 });
 
 test.each([

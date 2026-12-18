@@ -157,8 +157,10 @@ export function splitChapters(text: string): Map<string, string> {
 
 export const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A long text in parts that each fit in one database value (two megabytes of UTF-8). */
-export function parts(text: string, size = 450_000): string[] {
+/** As many characters as surely fit in one database value (two megabytes of UTF-8), and as one entry of the index takes. */
+export const PART = 450_000;
+
+export function parts(text: string, size = PART): string[] {
 	const out: string[] = [];
 	for (let start = 0; start < text.length; ) {
 		let end = Math.min(start + size, text.length);
@@ -211,6 +213,11 @@ export function phrases(query: string): string[] {
 export const matchOf = (words: string[], how: "AND" | "OR"): string => words.map((word) => `"${word}"`).join(` ${how} `);
 /** Best first, a title counting for more than a passage. Asked for as a rank, so that the index reads only the rows it returns. */
 export const RANKED = "rank MATCH 'bm25(0.0, 0.0, 0.0, 6.0, 1.0)'";
+export const RANKED_PAGES = "rank MATCH 'bm25(6.0, 1.0)'";
+
+/** A piece of a text around a word, as SQL. It takes the word as its one bound value. */
+export const passage = (column: string, before: number, length: number): string =>
+	`substr(${column}, max(1, instr(lower(${column}), lower(?)) - ${before}), ${length})`;
 
 /** Ids in chunks small enough for one statement's bound parameters. */
 export function chunks<T>(items: T[], size = 80): T[][] {

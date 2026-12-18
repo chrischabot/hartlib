@@ -7,7 +7,7 @@ import { type Env, Refusal } from "../core";
 import { deleteMedia, updateMedia } from "../media";
 import { RENDER } from "./assets.gen";
 import { googleConfigured, googleFinish, googleStart, keySignIn, linkSignIn, type Reader, readerOf, safeNext, signOut } from "./auth";
-import { chapterHtml, excerpt, facts, latest, loadBook, mark, marksFor, search, shelves, trimBook } from "./data";
+import { chapterHtml, excerpt, facts, latest, loadBook, mark, marksFor, search, shelves } from "./data";
 import { attachments, mediaDetail, mediaPage } from "./media";
 import { appPage, signInPage } from "./page";
 
@@ -79,7 +79,13 @@ export async function reader(request: Request, env: Env, url: URL, ctx: Executio
 }
 
 async function page(env: Env, who: Reader, route: NonNullable<ReturnType<typeof parseRoute>>): Promise<Response> {
-	const [list, book] = await Promise.all([shelves(env, who.email), route.book ? loadBook(env, route.book, undefined, route.chapter) : Promise.resolve(null)]);
+	const shelved = shelves(env, who.email);
+	// A reader's first visit is given its marks with the shelves, so the marks of a book are read after them.
+	const read = route.book ? shelved.then(() => marksFor(env, who.email, route.book!)) : undefined;
+	const onPage = route.book ? attachments(env, route.book) : undefined;
+	// Asked for early, and not used when the page turns out to be another.
+	for (const early of [read, onPage]) early?.catch(() => undefined);
+	const [list, book] = await Promise.all([shelved, route.book ? loadBook(env, route.book, undefined, route.chapter) : null]);
 	if (route.book && !book) return Response.redirect(`${env.ORIGIN}/`, 302);
 	// A book folded into another opens as that book.
 	if (book && book.id !== route.book) return Response.redirect(`${env.ORIGIN}/b/${book.id}`, 302);
@@ -95,13 +101,13 @@ async function page(env: Env, who: Reader, route: NonNullable<ReturnType<typeof 
 		route.list.kind === "media" ? { q: route.list.q, collection: route.list.in, kind: route.list.type, tag: route.list.tag, by: route.list.by } : null;
 	const [items, marks, hits, attached, media, item] = await Promise.all([
 		route.list.kind === "latest" ? latest(env, who.email) : Promise.resolve(undefined),
-		book ? marksFor(env, who.email, book.id) : Promise.resolve(undefined),
+		read,
 		route.list.kind === "search" && route.list.q ? search(env, route.list.q) : Promise.resolve(undefined),
-		book ? attachments(env, book.id) : Promise.resolve(undefined),
+		onPage,
 		looking
 			? mediaPage(env, looking).catch(() => undefined)
 			: route.list.kind === "search" && route.list.q
-				? mediaPage(env, { q: route.list.q, limit: 12 })
+				? mediaPage(env, { q: route.list.q, limit: 12 }, true)
 				: Promise.resolve(undefined),
 		route.media ? mediaDetail(env, who.lane, route.media) : Promise.resolve(undefined),
 	]);
@@ -114,7 +120,7 @@ async function page(env: Env, who: Reader, route: NonNullable<ReturnType<typeof 
 	let title = item ? `${item.title} · Hartlib` : route.list.kind === "media" ? "Media · Hartlib" : "Hartlib";
 	if (book) {
 		const open = book.chapters.find((c) => c.key === route.chapter) ?? (route.chapter ? undefined : book.chapters[0]);
-		boot.book = trimBook(book, open?.key);
+		boot.book = book;
 		boot.marks = marks;
 		title = route.chapter && open ? `${open.title} · Hartlib` : `${book.title} · Hartlib`;
 	}
@@ -130,15 +136,19 @@ async function mediaApi(request: Request, env: Env, url: URL, who: Reader, ctx: 
 	if (attached) return json(await attachments(env, attached[1]!));
 	if (path === "/api/media" && request.method === "GET")
 		return json(
-			await mediaPage(env, {
-				q: said("q"),
-				collection: said("in"),
-				kind: said("type"),
-				tag: said("tag"),
-				by: said("by"),
-				offset: Number(said("from")) || 0,
-				...(Number(said("limit")) > 0 ? { limit: Number(said("limit")) } : {}),
-			}),
+			await mediaPage(
+				env,
+				{
+					q: said("q"),
+					collection: said("in"),
+					kind: said("type"),
+					tag: said("tag"),
+					by: said("by"),
+					offset: Number(said("from")) || 0,
+					...(Number(said("limit")) > 0 ? { limit: Number(said("limit")) } : {}),
+				},
+				url.searchParams.has("strip"),
+			),
 		);
 	if ((path === "/api/attach" || path === "/api/detach") && request.method === "POST") {
 		const body = (await request.json().catch(() => ({}))) as { media?: string; book?: string; chapter?: string };
@@ -163,15 +173,13 @@ async function apiRoute(request: Request, env: Env, url: URL, who: Reader): Prom
 
 	if (path === "/api/shelves") return json(await shelves(env, who.email));
 	if (path === "/api/latest") return json(await latest(env, who.email));
-	// An edition never changes, so the browser may keep it.
+	// Whether a chapter needs revision changes without a new edition, so the outline is asked for afresh.
 	const edition = path.match(/^\/api\/book\/(B\d{4,})\/(\d+)$/);
 	if (edition) {
-		const book = await loadBook(env, edition[1]!, Number(edition[2]));
-		if (!book) return json({ error: "no such book" }, { status: 404 });
-		const exact = book.id === edition[1] && (book.version ?? book.edition) === Number(edition[2]);
-		return json(book, { cache: exact ? "private, max-age=31536000, immutable" : "private, no-store" });
+		const book = await loadBook(env, edition[1]!, Number(edition[2]), url.searchParams.get("c") ?? undefined);
+		return book ? json(book) : json({ error: "no such book" }, { status: 404 });
 	}
-	// One chapter of one stored book at one edition: a part's chapter, opened inside its whole book.
+	// The words of one chapter of one stored book at one edition never change, so the browser may keep them.
 	const chapter = path.match(/^\/api\/html\/(B\d{4,})\/(\d+)$/);
 	if (chapter) {
 		const html = await chapterHtml(env, chapter[1]!, Number(chapter[2]), url.searchParams.get("c") ?? "");

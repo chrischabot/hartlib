@@ -68,7 +68,7 @@ The server records reviewer lane and date on every verdict and requires an expla
 
 ### 5. Living books and inspectable footnotes
 
-The researcher revises `C049. Tool discovery and deferred schema loading` inside the multi-part book `Agent engineering` with inline footnotes (`[^F0001]`). In `server/src/books.ts`, every book is one living volume per topic (separate reports and correction books are refused) revised one chapter at a time against `base_edition` using conditional SQL updates. Revisions citing unknown fact IDs, missing media IDs, or dropping an existing footnote or placed image without an explicit `dropped_reason` are refused. Every prior edition remains stored in `book_text`.
+The researcher revises `C049. Tool discovery and deferred schema loading` inside the multi-part book `Agent engineering` with inline footnotes (`[^F0001]`). In `server/src/books.ts`, every book is one living volume per topic (separate reports and correction books are refused) revised one chapter at a time against `base_edition` using conditional SQL updates. Revisions citing unknown fact IDs, missing media IDs, or dropping an existing footnote or placed image without an explicit `dropped_reason` are refused. Every prior edition can still be read: the current one is stored whole, and each earlier one as a list of its chapters, each kept once (`server/src/editions.ts`).
 
 In the browser reading room, selecting any footnote opens the checked fact card and expands the highlighted verbatim passage inside the immutable source copy:
 

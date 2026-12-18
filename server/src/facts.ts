@@ -1,13 +1,13 @@
-// Facts: checkable statements, each resting on stated evidence, reviewed by a fresh agent that did not write them.
-import { type Env, indexSemantic, indexText, json, type Lane, logEvent, need, nextId, refuse, unindex } from "./core";
+// Facts: checkable statements, each resting on stated evidence. How they are judged is in fact-review.ts.
+import { type Env, eventOf, indexing, json, type Lane, logEvent, need, nextId, refuse } from "./core";
 import type { FactInput } from "./inputs";
-import type { BookData, Evidence, FactData, SourceData } from "./records";
-import { getSource, sourceText } from "./sources";
-import { chunks, injected, normalizeText, today } from "./text";
+import { indexSemantic } from "./meaning";
+import type { Evidence, FactData, SourceData } from "./records";
+import { getSource, type SourceRow, sourceText } from "./sources";
+import { injected, normalizeText, today } from "./text";
 
 const LABELS = new Set(["verified", "source_claim", "inference", "hypothesis", "sentiment"]);
 const KINDS = new Set(["quotation", "derivation", "absence", "observation"]);
-const VERDICTS = new Set(["supported", "altered", "overstated", "not_in_source", "contradicted", "false_absence", "wrong_label_or_scope", "could_not_check"]);
 const LIKELIHOOD = new Set(["almost certainly", "very likely", "likely", "about even", "unlikely", "very unlikely", "almost certainly not"]);
 
 export interface FactRow {
@@ -30,19 +30,42 @@ export interface FactRow {
 
 export const returned = (data: FactData): boolean => (data.verdicts ?? []).some((v) => v.verdict && !["supported", "could_not_check"].includes(v.verdict));
 
-async function getFact(env: Env, id: string): Promise<FactRow | null> {
+export async function getFact(env: Env, id: string): Promise<FactRow | null> {
 	return env.DB.prepare("SELECT * FROM facts WHERE id = ?").bind(id).first<FactRow>();
 }
 
-async function checkQuote(env: Env, source: string, quote: string | undefined): Promise<void> {
-	const normalized = normalizeText(quote ?? "");
-	if (normalized.length < 3) refuse("a quotation needs the exact passage, of at least three characters");
-	if (!normalizeText(await sourceText(env, source)).includes(normalized)) {
-		refuse(`the passage is not in the stored copy of ${source}. Read the copy and quote from it exactly`);
+/** The sources that one call quotes from. A page that many facts rest on is fetched and prepared once. */
+export class Quoted {
+	private rows = new Map<string, Promise<SourceRow | null>>();
+	private words = new Map<string, Promise<string>>();
+	constructor(private env: Env) {}
+
+	row(id: string): Promise<SourceRow | null> {
+		const held = this.rows.get(id) ?? getSource(this.env, id);
+		this.rows.set(id, held);
+		return held;
+	}
+
+	async check(source: string, quote: string | undefined): Promise<void> {
+		const wanted = normalizeText(quote ?? "");
+		if (wanted.length < 3) refuse("a quotation needs the exact passage, of at least three characters");
+		const words = this.words.get(source) ?? sourceText(this.env, source).then(normalizeText);
+		this.words.set(source, words);
+		const text = await words;
+		// A few pages are books in themselves, and many of those together would fill the Worker's memory.
+		if (text.length > 1_000_000) this.words.delete(source);
+		if (!text.includes(wanted)) refuse(`the passage is not in the stored copy of ${source}. Read the copy and quote from it exactly`);
 	}
 }
 
-export async function fileFact(env: Env, lane: Lane, fact: FactInput, batch: string | undefined, ctx?: ExecutionContext): Promise<string> {
+export async function fileFact(
+	env: Env,
+	lane: Lane,
+	fact: FactInput,
+	batch: string | undefined,
+	ctx?: ExecutionContext,
+	quoted = new Quoted(env),
+): Promise<string> {
 	need(lane, "researcher", "owner");
 	const { text, label, attribution, evidence } = fact;
 	if (!text) refuse("a fact needs text");
@@ -73,17 +96,17 @@ export async function fileFact(env: Env, lane: Lane, fact: FactInput, batch: str
 	}
 
 	if (evidence.kind === "quotation") {
-		const source = await getSource(env, evidence.source ?? "");
+		const source = await quoted.row(evidence.source ?? "");
 		if (!source) return refuse("a quotation needs evidence.source, the id of a stored source");
 		if (!["library_copy", "own_browser", "repository"].includes(source.read_via)) {
 			refuse(`${source.id} was read through a ${source.read_via}; it cannot support a fact`);
 		}
-		await checkQuote(env, source.id, evidence.quote);
+		await quoted.check(source.id, evidence.quote);
 		if (!evidence.origin) refuse("a quotation needs evidence.origin: where the content first came from");
 		for (const extra of evidence.more ?? []) {
-			const held = await getSource(env, extra.source ?? "");
+			const held = await quoted.row(extra.source ?? "");
 			if (!held) refuse(`an additional quotation names ${extra.source}, which is not a stored source`);
-			await checkQuote(env, held.id, extra.quote);
+			await quoted.check(held.id, extra.quote);
 		}
 		if (source.media === "image") {
 			const reviewed = json<SourceData>(source.data, {}).description_review?.verdict === "supported";
@@ -111,7 +134,7 @@ export async function fileFact(env: Env, lane: Lane, fact: FactInput, batch: str
 			refuse(`a derivation carries likelihood, one of: ${[...LIKELIHOOD].join(", ")}`);
 		}
 	} else if (evidence.kind === "observation") {
-		if (!(await getSource(env, evidence.source ?? "")) || !evidence.method || !evidence.date) {
+		if (!(await quoted.row(evidence.source ?? "")) || !evidence.method || !evidence.date) {
 			refuse("an observation needs evidence.source (a stored source), evidence.method (how you counted or read it) and evidence.date");
 		}
 	} else if (!evidence.searched || !evidence.date) {
@@ -122,11 +145,13 @@ export async function fileFact(env: Env, lane: Lane, fact: FactInput, batch: str
 		if (fact[field] !== undefined) data[field] = fact[field];
 	}
 	const id = await nextId(env, "F");
-	await env.DB.prepare(
-		"INSERT INTO facts (id, text, label, attribution, status, lane, family, subject, key, value, evidence, review_by, date, batch, data) " +
-			"VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-	)
-		.bind(
+	const title = [fact.subject, fact.key].filter(Boolean).join(" ");
+	// The fact, its entry in the index and its line in the log are filed together or not at all.
+	await env.DB.batch([
+		env.DB.prepare(
+			"INSERT INTO facts (id, text, label, attribution, status, lane, family, subject, key, value, evidence, review_by, date, batch, data) " +
+				"VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		).bind(
 			id,
 			text,
 			label,
@@ -141,12 +166,11 @@ export async function fileFact(env: Env, lane: Lane, fact: FactInput, batch: str
 			today(),
 			batch ?? null,
 			JSON.stringify(data),
-		)
-		.run();
-	const title = [fact.subject, fact.key].filter(Boolean).join(" ");
-	await indexText(env, "fact", id, "text", title, `${text}\n${attribution}`);
+		),
+		...indexing(env, "fact", id, "text", title, `${text}\n${attribution}`),
+		eventOf(env, lane, "file-fact", id, { batch }),
+	]);
 	indexSemantic(env, ctx, `fact-${id}.md`, `Fact ${id}${title ? ` (${title})` : ""}. ${text}\nAttributed to: ${attribution}`);
-	await logEvent(env, lane, "file-fact", id, { batch });
 
 	const lines = [`${id} filed as proposed`];
 	const similar = await nearest(env, fact, text, id);
@@ -197,7 +221,7 @@ export async function addEvidence(env: Env, lane: Lane, id: string, evidence: Ev
 	if (evidence.kind !== "quotation") refuse("evidence added to a held fact is a quotation: source, quote and origin");
 	const source = await getSource(env, evidence.source ?? "");
 	if (!source) refuse("evidence.source is not a stored source");
-	await checkQuote(env, source.id, evidence.quote);
+	await new Quoted(env).check(source.id, evidence.quote);
 	if (!evidence.origin) refuse("a quotation needs evidence.origin");
 	const held = json<Evidence>(fact.evidence, {});
 	held.more = [...(held.more ?? []), { source: evidence.source, quote: evidence.quote, origin: evidence.origin, added_by: lane.name, date: today() }];
@@ -206,173 +230,30 @@ export async function addEvidence(env: Env, lane: Lane, id: string, evidence: Ev
 	return `${id}: evidence from ${evidence.source} added`;
 }
 
-export interface ReviewFactArgs {
-	fact: string;
-	verdict?: string;
-	note?: string;
-	challenge?: "counter_evidence" | "nothing_found";
-	counter?: string[];
-	retire?: "superseded" | "redundant" | "refuted";
-	successors?: string[];
-	batch?: string;
-}
+export const evidenceSources = (evidence: Evidence): string[] => [evidence, ...(evidence.more ?? [])].flatMap((q) => q.source || []);
 
-export async function reviewFact(env: Env, lane: Lane, args: ReviewFactArgs): Promise<string> {
-	need(lane, "researcher", "owner");
-	const fact = await getFact(env, args.fact);
-	if (!fact) return refuse(`no fact ${args.fact}`);
-	const data = json<FactData>(fact.data, {});
-	data.verdicts ??= [];
-	let status = fact.status;
-
-	if (args.retire) {
-		if (args.retire === "superseded" && !args.successors?.length) refuse("retiring a fact as superseded needs successors, the facts that replace it");
-		status = "retired";
-		data.retired_as = args.retire;
-		data.successors = args.successors ?? [];
-		data.verdicts.push({ lane: lane.name, retired: args.retire, successors: args.successors ?? [], note: args.note, date: today() });
-	} else if (args.challenge) {
-		if (args.challenge === "counter_evidence") {
-			const counters = await loadFacts(env, args.counter ?? []);
-			if (!counters.length) refuse("counter-evidence needs counter, the facts you filed for what you found");
-			const attached = new Set(evidenceSources(json(fact.evidence, {})));
-			if (counters.some((c) => evidenceSources(json(c.evidence, {})).some((s) => attached.has(s)))) {
-				refuse("a refutation cites a source that is not already attached to the fact");
-			}
-			data.challenge = `challenged, counter-evidence found (${counters.map((c) => c.id).join(" ")})`;
-			data.counter = counters.map((c) => c.id);
-			if (counters.every((c) => c.status === "checked")) status = "contested";
-		} else {
-			if (!args.note) refuse("'nothing found' needs note: the queries and places you tried");
-			data.challenge = "challenged, nothing found";
-		}
-		data.verdicts.push({ lane: lane.name, challenge: args.challenge, counter: args.counter, note: args.note, date: today() });
-	} else {
-		if (!args.verdict || !VERDICTS.has(args.verdict)) refuse(`verdict is one of ${[...VERDICTS].join(", ")}`);
-		if (args.verdict !== "supported" && !args.note) refuse("any verdict but 'supported' needs note: what the source says");
-		if (fact.status === "retired") refuse(`${fact.id} is retired`);
-		if (args.verdict === "false_absence" && !args.counter?.length) refuse("false_absence needs counter, the fact you filed for what you found");
-		data.verdicts.push({ lane: lane.name, verdict: args.verdict, counter: args.counter, note: args.note, date: today() });
-		if (args.verdict === "supported") {
-			status = "checked";
-			// A fact this one refutes is settled now that the refutation is checked.
-			await settleRefuted(env, lane, fact.id);
-		}
-		if (args.verdict === "false_absence") data.counter = args.counter;
-	}
-
-	await env.DB.prepare("UPDATE facts SET status = ?, data = ?, batch = COALESCE(?, batch) WHERE id = ?")
-		.bind(status, JSON.stringify(data), args.batch ?? null, fact.id)
-		.run();
-	if (status === "retired") {
-		await unindex(env, fact.id);
-		await flagBooks(env, fact.id);
-	}
-	await logEvent(env, lane, args.retire ? "retire" : args.challenge ? "challenge" : "review-fact", fact.id, {
-		verdict: args.verdict,
-		challenge: args.challenge,
-		retire: args.retire,
-		was: fact.status,
-		now: status,
-		batch: args.batch,
-	});
-	return `${fact.id} is now ${status}${status === "retired" ? ` (${data.retired_as})` : ""}; ${data.challenge ?? "not challenged"}`;
-}
-
-const evidenceSources = (evidence: Evidence): string[] => [evidence, ...(evidence.more ?? [])].flatMap((q) => q.source || []);
-
-async function loadFacts(env: Env, ids: string[]): Promise<FactRow[]> {
+export async function loadFacts(env: Env, ids: string[]): Promise<FactRow[]> {
 	if (!ids.length) return [];
-	const rows = await env.DB.prepare(`SELECT * FROM facts WHERE id IN (${ids.map(() => "?").join(",")})`)
-		.bind(...ids)
-		.all<FactRow>();
+	const rows = await env.DB.prepare("SELECT * FROM facts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<FactRow>();
 	return rows.results;
-}
-
-/** When a counter-fact becomes checked: an absence it refutes is retired, a challenged fact becomes contested. */
-async function settleRefuted(env: Env, lane: Lane, counterId: string): Promise<void> {
-	const targets = await env.DB.prepare("SELECT * FROM facts WHERE status IN ('proposed', 'checked') AND data LIKE ?").bind(`%"${counterId}"%`).all<FactRow>();
-	for (const target of targets.results) {
-		const data = json<FactData>(target.data, {});
-		if (!(data.counter ?? []).includes(counterId)) continue;
-		const others = await loadFacts(
-			env,
-			(data.counter as string[]).filter((id) => id !== counterId),
-		);
-		if (others.some((o) => o.status !== "checked")) continue;
-		const falseAbsence = (data.verdicts ?? []).some((v) => v.verdict === "false_absence");
-		if (falseAbsence) {
-			data.retired_as = "refuted";
-			data.successors = data.counter;
-			await env.DB.prepare("UPDATE facts SET status = 'retired', data = ? WHERE id = ?").bind(JSON.stringify(data), target.id).run();
-			await unindex(env, target.id);
-			await flagBooks(env, target.id);
-			await logEvent(env, lane, "retire", target.id, { retire: "refuted", by: counterId });
-		} else {
-			await env.DB.prepare("UPDATE facts SET status = 'contested' WHERE id = ?").bind(target.id).run();
-			await logEvent(env, lane, "contest", target.id, { by: counterId });
-		}
-	}
-}
-
-/** Retire the facts whose every source has been purged, and return their ids. A fact with another witness stands. */
-export async function retireRestingOn(env: Env, lane: Lane, source: string, why: string): Promise<string[]> {
-	const citing = await env.DB.prepare("SELECT * FROM facts WHERE status != 'retired' AND evidence LIKE ?").bind(`%"${source}"%`).all<FactRow>();
-	const retired: string[] = [];
-	for (const fact of citing.results) {
-		const sources = evidenceSources(json(fact.evidence, {}));
-		if (!sources.includes(source)) continue;
-		const standing = await env.DB.prepare("SELECT count(*) AS n FROM sources WHERE status != 'purged' AND id IN (SELECT value FROM json_each(?))")
-			.bind(JSON.stringify(sources))
-			.first<{ n: number }>();
-		if (standing?.n) continue;
-		const data = json<FactData>(fact.data, {});
-		data.retired_as = "source purged";
-		data.verdicts = [...(data.verdicts ?? []), { lane: lane.name, retired: data.retired_as, note: why, date: today() }];
-		await env.DB.prepare("UPDATE facts SET status = 'retired', data = ? WHERE id = ?").bind(JSON.stringify(data), fact.id).run();
-		await unindex(env, fact.id);
-		await flagBooks(env, fact.id);
-		await logEvent(env, lane, "retire", fact.id, { retire: data.retired_as, by: source });
-		retired.push(fact.id);
-	}
-	return retired;
-}
-
-/** Mark the chapters of books that cite a fact which is no longer served, so that a researcher revises them. */
-async function flagBooks(env: Env, factId: string): Promise<void> {
-	const books = await env.DB.prepare(
-		"SELECT b.id, b.data, t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition WHERE b.folded_into IS NULL AND t.text LIKE ?",
-	)
-		.bind(`%[^${factId}]%`)
-		.all<{ id: string; data: string; text: string }>();
-	for (const book of books.results) {
-		const data = json<BookData>(book.data, {});
-		const chapters: Record<string, string> = data.needs_revision ?? {};
-		let current = "(before the first chapter)";
-		for (const line of book.text.split("\n")) {
-			if (line.startsWith("## ")) current = line.slice(3).trim();
-			if (line.includes(`[^${factId}]`)) chapters[current] = `cites ${factId}, which is no longer served`;
-		}
-		data.needs_revision = chapters;
-		await env.DB.prepare("UPDATE books SET data = ? WHERE id = ?").bind(JSON.stringify(data), book.id).run();
-	}
 }
 
 /** A page shares source metadata and notes. Each fact retains its own verdicts and visibility. */
 export async function readFacts(env: Env, lane: Lane, ids: string[]): Promise<string> {
-	const facts = await loadFacts(env, ids);
+	const [facts, notes] = await Promise.all([
+		loadFacts(env, ids),
+		env.DB.prepare("SELECT id,on_id,date,lane,text FROM notes WHERE on_id IN (SELECT value FROM json_each(?)) ORDER BY id")
+			.bind(JSON.stringify(ids))
+			.all<{ id: string; on_id: string; date: string; lane: string; text: string }>(),
+	]);
 	const byId = new Map(facts.map((f) => [f.id, f]));
 	const sourceIds = [...new Set(facts.flatMap((f) => evidenceSources(json(f.evidence, {}))))];
-	const sources = new Map<string, { title: string; witness: string; specimen: number; status: string }>();
-	for (const group of chunks(sourceIds)) {
-		const rows = await env.DB.prepare("SELECT id,title,witness,specimen,status FROM sources WHERE id IN (SELECT value FROM json_each(?))")
-			.bind(JSON.stringify(group))
-			.all<{ id: string; title: string; witness: string; specimen: number; status: string }>();
-		for (const row of rows.results) sources.set(row.id, row);
-	}
-	const notes = await env.DB.prepare("SELECT id,on_id,date,lane,text FROM notes WHERE on_id IN (SELECT value FROM json_each(?)) ORDER BY id")
-		.bind(JSON.stringify(ids))
-		.all<{ id: string; on_id: string; date: string; lane: string; text: string }>();
+	const rows = sourceIds.length
+		? await env.DB.prepare("SELECT id,title,witness,specimen,status FROM sources WHERE id IN (SELECT value FROM json_each(?))")
+				.bind(JSON.stringify(sourceIds))
+				.all<{ id: string; title: string; witness: string; specimen: number; status: string }>()
+		: { results: [] };
+	const sources = new Map(rows.results.map((row) => [row.id, row]));
 	return ids
 		.map((id) => {
 			const fact = byId.get(id);

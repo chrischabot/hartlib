@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { readBook } from "../../src/books";
-import { addEvidence, readFact, reviewFact } from "../../src/facts";
+import { reviewFact } from "../../src/fact-review";
+import { addEvidence, readFact } from "../../src/facts";
 import { factInput, parsed } from "../../src/inputs";
 import { search } from "../../src/search";
 import { compare, listFacts } from "../../src/tables";
@@ -114,6 +115,30 @@ describe("when a fact is disputed", () => {
 		await expect(reviewFact(it.env, codex, { fact: old, verdict: "supported" })).rejects.toThrow(/is retired/);
 		await expect(addEvidence(it.env, codex, old, { kind: "quotation" })).rejects.toThrow(/is retired/);
 	});
+});
+
+test("two verdicts given at once are both kept", async () => {
+	const fact = await it.fact("The kettle holds two litres.");
+	await Promise.all([
+		reviewFact(it.env, codex, { fact, verdict: "supported" }),
+		reviewFact(it.env, claude, { fact, verdict: "altered", note: "It says two pints." }),
+	]);
+	const { data } = (await it.row<{ data: string }>("SELECT data FROM facts WHERE id = ?", fact))!;
+	expect(
+		JSON.parse(data)
+			.verdicts.map((v: { lane: string }) => v.lane)
+			.sort(),
+	).toEqual(["claude", "codex"]);
+	expect(await it.row("SELECT count(*) AS n FROM events WHERE ref = ? AND action = 'review-fact'", fact)).toEqual({ n: 2 });
+});
+
+test("a retired fact leaves the index by meaning too", async () => {
+	const fact = await it.fact("The jug is cracked.");
+	await it.settled();
+	expect(it.search.held.has(`fact-${fact}.md`)).toBe(true);
+	await reviewFact(it.env, claude, { fact, retire: "redundant" }, it.ctx);
+	await it.settled();
+	expect(it.search.held.has(`fact-${fact}.md`)).toBe(false);
 });
 
 test("further evidence is added beside the first, and a reader is not shown a specimen's words", async () => {

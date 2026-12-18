@@ -16,21 +16,37 @@ export const LANES = {
 	owner: { name: "owner", family: "owner", scope: "owner" },
 } satisfies Record<string, Lane> as Record<"claude" | "codex" | "companion" | "owner", Lane>;
 
-/** Stands in for AI Search: keeps what was uploaded, and answers with the names a test gives it. */
+/** Stands in for AI Search: keeps what was uploaded, and answers with the names a test gives it. Like the service, it deletes by an id of its own. */
 class FakeSearch {
 	held = new Map<string, string>();
 	answer: string[] | Error = [];
 	items = {
 		upload: async (name: string, content: string | Blob): Promise<void> => void this.held.set(name, String(content)),
-		delete: async (name: string): Promise<void> => void this.held.delete(name),
+		list: async ({ search, per_page, page }: { search: string; per_page: number; page: number }) => ({
+			result: [...this.held.keys()]
+				.filter((key) => key.includes(search))
+				.slice((page - 1) * per_page, page * per_page)
+				.map((key) => ({ id: `id of ${key}`, key })),
+		}),
+		delete: async (id: string): Promise<void> => {
+			if (!this.held.delete(id.replace(/^id of /, ""))) throw new Error(`no such item: ${id}`);
+		},
 	};
-	async search(): Promise<{ chunks: Array<{ score: number; text: string; item: { key: string } }> }> {
+	/** The options of each search, in order. */
+	asked: unknown[] = [];
+	async search(input?: { ai_search_options?: unknown }): Promise<{ chunks: Array<{ score: number; text: string; item: { key: string } }> }> {
+		this.asked.push(input?.ai_search_options);
 		if (this.answer instanceof Error) throw this.answer;
 		return { chunks: this.answer.map((key) => ({ score: 1, text: this.held.get(key) ?? "", item: { key } })) };
 	}
 }
 
-type Page = { status?: number; type?: string; body?: string | Uint8Array<ArrayBuffer> };
+type Page = {
+	status?: number;
+	type?: string;
+	body?: string | Uint8Array<ArrayBuffer> | ReadableStream /** Takes the connection and says nothing. */;
+	silent?: boolean;
+};
 
 /** A library of one test file's own. Its clock starts at noon on 1 December 2026 and moves only when told to. */
 export function library() {
@@ -96,6 +112,7 @@ export function library() {
 			const found = web.get(url);
 			if (!found) throw new TypeError(`no such host: ${url}`);
 			const page = typeof found === "function" ? found() : found;
+			if (page.silent) return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
 			return new Response(page.body ?? "", { status: page.status ?? 200, headers: { "Content-Type": page.type ?? "text/plain" } });
 		});
 	});

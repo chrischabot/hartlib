@@ -15,7 +15,6 @@ const book: Book = {
 	lane: "claude",
 	family: "anthropic",
 	shelf: "Other studies",
-	complete: true,
 	chapters: [
 		{ key: "abstract", title: "Abstract", preview: "In short.", edition: 1, date: "2026-12-01", facts: 0, html: "<p>In short.</p>" },
 		{
@@ -29,6 +28,8 @@ const book: Book = {
 		},
 	],
 };
+/** The book as the library sends it: an outline, with the words of the first chapter. */
+const outline: Book = { ...book, chapters: book.chapters.map((chapter, i) => (i ? { ...chapter, html: undefined } : chapter)) };
 const fact: Fact = {
 	id: "F0001",
 	text: "Plus costs 19 dollars.",
@@ -64,7 +65,7 @@ const boot: Boot = {
 		{ name: "Other studies", books: [{ id: "B0001", title: "Returns", short: "Returns", kind: "study", edition: 2, date: "2026-12-01", fresh: true }] },
 	],
 	route: { list: { kind: "book", id: "B0001" }, book: "B0001" },
-	book,
+	book: outline,
 	marks: { baseline: 1, chapters: {} },
 };
 
@@ -77,9 +78,11 @@ const sent: Record<string, unknown> = {};
 const answers: Array<[RegExp, unknown]> = [
 	[/^\/api\/facts\?ids=F0001$/, [fact]],
 	[/^\/api\/marks$/, { ok: true }],
-	[/^\/api\/book\/B0001/, book],
+	[/^\/api\/book\/B0001/, outline],
+	[/^\/api\/html\/B0001\/2\?c=pricing&/, { html: book.chapters[1]!.html }],
 	[/^\/api\/media\?/, { items: [oven, plan, film, hearth], total: 4, collections: [{ name: "Field Notes", count: 3 }], tags: [{ name: "night", count: 2 }] }],
 	[/^\/api\/media\/M0001$/, opened],
+	[/^\/api\/media\/M0004$/, { ...opened, id: "M0004", title: "The hearth" }],
 	[/^\/api\/(attach|detach)$/, { said: "done" }],
 	[/^\/media\?/, { id: "M0001", held: false }],
 	[/^\/api\/search\?q=cost/, [{ book: "B0001", bookTitle: "Returns", chapter: "Pricing", snippet: "It costs 19" }]],
@@ -92,6 +95,31 @@ const click = async (found: Element | null | undefined) => {
 	await settle();
 };
 const link = (text: string) => [...document.querySelectorAll("a")].find((a) => a.textContent?.includes(text));
+
+/** Opens the app at a page the server has made. */
+async function openAt(address: string, page: Boot): Promise<void> {
+	history.replaceState(null, "", address);
+	document.body.innerHTML = `<div id="root">${renderToString(<App boot={page} />)}</div>`;
+	const mismatch = vi.fn();
+	await act(async () => {
+		root = hydrateRoot(document.getElementById("root")!, <App boot={page} />, { onRecoverableError: mismatch });
+	});
+	expect(mismatch, "the browser renders what the server sent").not.toHaveBeenCalled();
+	expect(complaints.mock.calls, "React finds nothing to complain of").toEqual([]);
+}
+const reopenAt = async (address: string, page: Boot): Promise<void> => {
+	act(() => root.unmount());
+	asked.length = 0;
+	await openAt(address, page);
+};
+const type = (words: string): void => {
+	const field = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+	act(() => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, words);
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+};
+const asks = (address: RegExp): number => asked.filter((path) => address.test(path)).length;
 
 beforeEach(async () => {
 	complaints = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -108,14 +136,7 @@ beforeEach(async () => {
 	});
 	asked.length = 0;
 	attached = { "B0001/Pricing": [oven, plan] };
-	history.replaceState(null, "", "/b/B0001");
-	document.body.innerHTML = `<div id="root">${renderToString(<App boot={boot} />)}</div>`;
-	const mismatch = vi.fn();
-	await act(async () => {
-		root = hydrateRoot(document.getElementById("root")!, <App boot={boot} />, { onRecoverableError: mismatch });
-	});
-	expect(mismatch, "the browser renders what the server sent").not.toHaveBeenCalled();
-	expect(complaints.mock.calls, "React finds nothing to complain of").toEqual([]);
+	await openAt("/b/B0001", boot);
 });
 afterEach(() => {
 	act(() => root.unmount());
@@ -159,11 +180,7 @@ test("the arrow keys move through the chapters, and slash goes to search", async
 });
 
 test("typing searches, and a hit opens beside the results", async () => {
-	const field = document.querySelector<HTMLInputElement>('input[type="search"]')!;
-	act(() => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "cost");
-		field.dispatchEvent(new Event("input", { bubbles: true }));
-	});
+	type("cost");
 	await settle();
 	expect(document.querySelector(".list mark")?.textContent).toBe("cost");
 	await click([...document.querySelectorAll(".list a")].find((a) => a.textContent?.includes("Pricing")));
@@ -306,4 +323,88 @@ test("the media list opens an item, and narrowing keeps an address", async () =>
 	await click(link("night"));
 	expect(location.pathname + location.search, "a tag gathers what carries it").toBe("/media?tag=night");
 	expect((document.querySelector('select[aria-label="Tag"]') as unknown as HTMLSelectElement).value).toBe("night");
+});
+
+test("a page that arrived complete asks for nothing again but the words of the next chapter", async () => {
+	await act(() => vi.advanceTimersByTimeAsync(10_000));
+	expect(asks(/^\/api\/(book|marks|search|shelves)/)).toBe(0);
+	// Another test may have fetched it already, and then it is not fetched even once.
+	const fetched = asks(/^\/api\/html/);
+	expect(fetched).toBeLessThanOrEqual(1);
+	await click(link("Pricing"));
+	expect(page()).toContain("It costs 19.");
+	expect(asks(/^\/api\/html/), "it was there before it was opened").toBe(fetched);
+});
+
+test("a tab whose shelves are older than the library asks once, and then rests", async () => {
+	const parts = [{ id: "B0002", title: "Fees", edition: 4 }];
+	const stale: Boot = {
+		...boot,
+		shelves: [{ name: "Other studies", books: [{ ...boot.shelves[0]!.books[0]!, version: 5 }] }],
+		book: { ...outline, version: 6, parts },
+	};
+	answers.unshift([/^\/api\/book\/B0001\/5/, { ...outline, version: 6, parts }]);
+	const idle = vi.fn((work: () => void) => setTimeout(work, 10));
+	vi.stubGlobal("requestIdleCallback", idle);
+	try {
+		await reopenAt("/b/B0001", stale);
+		await act(() => vi.advanceTimersByTimeAsync(20_000));
+		expect(asks(/^\/api\/book/)).toBe(1);
+		expect(idle.mock.calls.length, "nothing is set going again and again").toBeLessThan(4);
+	} finally {
+		answers.shift();
+	}
+});
+
+test("a search that came with the page is not made again, and typing asks once it rests", async () => {
+	const hit = { book: "B0001", bookTitle: "Returns", chapter: "Pricing", snippet: "It costs 19" };
+	const media = { items: [oven], total: 1, collections: [], tags: [] };
+	await reopenAt("/search?q=cost", { ...boot, book: undefined, marks: undefined, route: { list: { kind: "search", q: "cost" } }, hits: [hit], media });
+	await settle();
+	expect(asked).toEqual([]);
+	for (const words of ["o", "ov", "ove", "oven"]) {
+		type(words);
+		await act(() => vi.advanceTimersByTimeAsync(200));
+	}
+	await settle();
+	expect([asks(/^\/api\/search/), asks(/^\/api\/media\?/)]).toEqual([1, 1]);
+	expect(asked.at(-1)).toContain("oven");
+	type("炉火");
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	expect(asks(/^\/api\/search/), "two characters wait longer").toBe(1);
+	await settle();
+	expect(asks(/^\/api\/search/), "and are asked for all the same").toBe(2);
+});
+
+test("a pointer that only passes over a link fetches nothing, and one that rests does", async () => {
+	act(() => root.unmount());
+	const shelf = [...boot.shelves[0]!.books, { ...boot.shelves[0]!.books[0]!, id: "B0009", title: "Fares", short: "Fares" }];
+	await openAt("/b/B0001", { ...boot, shelves: [{ name: "Other studies", books: shelf }] });
+	const over = (kind: string) => act(() => void link("Fares")!.dispatchEvent(new PointerEvent(kind, { bubbles: true })));
+	over("pointerover");
+	await act(() => vi.advanceTimersByTimeAsync(50));
+	over("pointerout");
+	await settle();
+	expect(asks(/B0009/)).toBe(0);
+	over("pointerover");
+	await settle();
+	expect(asks(/^\/api\/book\/B0009/)).toBe(1);
+});
+
+test("an item saved is shown as it came back, and items leafed past are not fetched", async () => {
+	await click(link("Media"));
+	await click(link("The oven"));
+	await click([...document.querySelectorAll("button")].find((button) => button.textContent === "Describe it"));
+	asked.length = 0;
+	act(() => void document.querySelector("form.about")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+	await settle();
+	expect(sent["/api/media/M0001"]).toMatchObject({ title: "The oven" });
+	expect(asks(/^\/api\/media\/M0001$/), "the save itself").toBe(1);
+	asked.length = 0;
+	const press = () => act(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+	for (let i = 0; i < 3; i++) press();
+	await settle();
+	expect(location.pathname).toBe("/media/M0004");
+	expect(asks(/^\/api\/media\/M000[23]$/)).toBeLessThanOrEqual(1);
+	expect(document.querySelector("h1")?.textContent).toBe("The hearth");
 });

@@ -4,6 +4,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { check, importRecords, reindex } from "./admin";
 import { type Env, json, type Lane, laneForKey, laneNamed, peekLane } from "./core";
 import { addressedTo, openRequests, runSubscriptions } from "./desk";
+import { putAwayWhole } from "./editions";
 import { bareType, PDF, WEB_IMAGE } from "./file-types";
 import { mediaRoutes } from "./media-http";
 import { authorize } from "./oauth";
@@ -36,8 +37,9 @@ async function laneOf(env: Env, request: Request): Promise<Lane | null> {
 
 /** The MCP endpoint. The caller is already identified: by an OAuth grant, or by a lane key accepted as an external token. */
 async function mcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-	const name = (ctx as ExecutionContext<{ lane?: string } | undefined>).props?.lane;
-	const lane = name ? await laneNamed(env, name) : null;
+	// A lane key was looked up to be accepted. A grant holds only the lane's name, and the lane may be gone or changed since.
+	const known = (ctx as ExecutionContext<{ lane?: string | Lane } | undefined>).props?.lane;
+	const lane = typeof known === "string" ? await laneNamed(env, known) : (known ?? null);
 	if (!lane) return text("This grant names a lane that no longer exists. Sign in again.", 403);
 	const handler = createMcpHandler(() => buildServer(env, lane, ctx), {
 		route: "/mcp",
@@ -90,14 +92,20 @@ async function rest(request: Request, env: Env, ctx: ExecutionContext): Promise<
 			.first<{ id: string; created: string }>();
 		if (!row || Date.parse(row.created) < Date.now() - 3600_000)
 			return text("This upload address is unknown or older than an hour. Ask capture for a new one.", 404);
-		const bytes = await request.arrayBuffer();
-		if (!bytes.byteLength) return text("The file is empty.", 400);
-		if (bytes.byteLength > 25_000_000) return text("The file is larger than 25 MB.", 413);
+		// Straight into the bucket, so that a large file is refused before it is taken in and a small one never fills the memory.
+		const size = Number(request.headers.get("Content-Length"));
+		if (!request.body || !size) return text("The file is empty, or was sent without its length.", 400);
+		if (size > 25_000_000) return text("The file is larger than 25 MB.", 413);
 		const type = request.headers.get("Content-Type") ?? "application/octet-stream";
 		const blobKey = `uploads/${row.id}`;
-		await env.BLOBS.put(blobKey, bytes, { httpMetadata: { contentType: type } });
-		await env.DB.prepare("UPDATE uploads SET blob_key = ?, content_type = ?, size = ? WHERE id = ?").bind(blobKey, type, bytes.byteLength, row.id).run();
-		return text(`Received ${bytes.byteLength} bytes as ${type}. Now call capture again with upload_id "${row.id}".\n`);
+		try {
+			await env.BLOBS.put(blobKey, request.body.pipeThrough(new FixedLengthStream(size)), { httpMetadata: { contentType: type } });
+		} catch (error) {
+			console.error("upload", error);
+			return text("The file did not arrive whole. Send it again.", 400);
+		}
+		await env.DB.prepare("UPDATE uploads SET blob_key = ?, content_type = ?, size = ? WHERE id = ?").bind(blobKey, type, size, row.id).run();
+		return text(`Received ${size} bytes as ${type}. Now call capture again with upload_id "${row.id}".\n`);
 	}
 
 	// A stored image, for a reviewer to compare with its description.
@@ -124,7 +132,8 @@ async function rest(request: Request, env: Env, ctx: ExecutionContext): Promise<
 				await reindex(env, url.searchParams.get("kind") ?? "fact", url.searchParams.get("after") ?? "", Number(url.searchParams.get("count") ?? 20)),
 			);
 		}
-		if (path === "/admin/check") return Response.json(await check(env, url.searchParams.get("after") ?? "", Number(url.searchParams.get("count") ?? 150)));
+		if (path === "/admin/check")
+			return Response.json(await check(env, url.searchParams.get("after") ?? "", Number(url.searchParams.get("count") ?? 150), url.searchParams.has("full")));
 		const put = path.match(/^\/admin\/blob\/(sources\/S\d{4,}\.[a-z0-9]+)$/);
 		if (put && request.method === "PUT") {
 			await env.BLOBS.put(put[1]!, await request.arrayBuffer(), {
@@ -142,7 +151,7 @@ async function rest(request: Request, env: Env, ctx: ExecutionContext): Promise<
 		}
 		if (path === "/admin/subscriptions" && request.method === "POST") {
 			await runSubscriptions(env, ctx);
-			return text("ran\n");
+			return text(`ran; ${await putAwayWhole(env, 20)} earlier editions put away\n`);
 		}
 		return text("Not found.", 404);
 	}
@@ -173,8 +182,8 @@ const optionsFor = (env: Env): OAuthProviderOptions<Env> => ({
 	resourceMetadata: { resource: `${env.ORIGIN}/mcp`, resource_name: "Hartlib research library", scopes_supported: ["library"] },
 	// A lane key sent as a bearer token is accepted directly; OAuth is for clients that cannot send one.
 	resolveExternalToken: async ({ token, env }) => {
-		const lane = await peekLane(env, token);
-		return lane ? { props: { lane: lane.name }, audience: `${env.ORIGIN}/mcp` } : null;
+		const lane = await laneForKey(env, token);
+		return lane ? { props: { lane }, audience: `${env.ORIGIN}/mcp` } : null;
 	},
 });
 let provider: OAuthProvider<Env> | undefined;
@@ -186,5 +195,6 @@ export default {
 	},
 	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
 		await runSubscriptions(env, ctx);
+		await putAwayWhole(env, 20);
 	},
 } satisfies ExportedHandler<Env>;

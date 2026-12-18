@@ -49,9 +49,12 @@ export class ReadDesk extends DurableObject<Env> {
 		else await new Promise<void>((resolve) => this.waiting.push(resolve));
 		const started = Date.now();
 		try {
+			// None of the three waits on another. A picture that fails fails the read, once the read itself has had its say.
+			const told = notices(this.env, lane).catch(() => "Notices temporarily unavailable.");
+			const seen = readPicture(this.env, args);
+			seen.catch(() => undefined);
 			const text = await read(this.env, lane, args);
-			const notice = await notices(this.env, lane).catch(() => "Notices temporarily unavailable.");
-			const picture = await readPicture(this.env, args);
+			const [notice, picture] = await Promise.all([told, seen]);
 			return {
 				content: [{ type: "text", text: notice ? `${text}\n\n${notice}` : text }, ...(picture ? [{ type: "image" as const, ...picture }] : [])],
 				_meta: { queueMs: started - received, serviceMs: Date.now() - started },

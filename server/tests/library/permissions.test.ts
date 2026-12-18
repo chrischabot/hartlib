@@ -3,7 +3,8 @@ import { attach, detach } from "../../src/attachments";
 import { reviewBook } from "../../src/book-review";
 import { fileBook, reviseBook } from "../../src/books";
 import { fileNote, inquire, request, subscribe } from "../../src/desk";
-import { addEvidence, fileFact, reviewFact } from "../../src/facts";
+import { reviewFact } from "../../src/fact-review";
+import { addEvidence, fileFact } from "../../src/facts";
 import { deleteMedia, keepMedia, updateMedia } from "../../src/media";
 import { openUpload } from "../../src/media-http";
 import { purgeSource } from "../../src/purge";
@@ -61,7 +62,7 @@ describe("a reader, who may be a voice companion or an app under construction", 
 
 	test("is told what a source is, and never what it says", async () => {
 		const source = await it.source("The stored words themselves.");
-		await expect(readSource(it.env, companion, source, false)).rejects.toThrow(/reader's key cannot/);
+		await expect(readSource(it.env, companion, source)).rejects.toThrow(/reader's key cannot/);
 		await expect(read(it.env, companion, { id: source, around: "stored words" })).rejects.toThrow(/reader's key cannot/);
 		const shown = await read(it.env, companion, { id: source });
 		expect(shown).toContain("A page");

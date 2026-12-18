@@ -67,7 +67,7 @@ test("a folder library is brought in whole, twice without doubling, and its plan
 	expect(filed.refused, "new ids do not collide with imported ones").toBe(false);
 
 	const audit = await script("check.mjs", "--origin", local.origin, "--keys-file", local.keysFile).catch((error) => error);
-	expect(audit.stdout).toMatch(/^problem: F\d{4}: its passage is not in S\d{4}\n4 facts checked, 1 problems\n$/);
+	expect(audit.stdout).toMatch(/^problem: F\d{4}: its passage is not in S\d{4}\n4 facts checked, against \d+ readings of a stored copy, 1 problems\n$/);
 	expect(audit.code).toBe(1);
 
 	const live = await script("check-live.mjs", "--origin", local.origin, "--keys-file", local.keysFile).catch((error) => error);

@@ -33,13 +33,16 @@ async function matching(env: Env, query: string): Promise<string[]> {
 	if (words.length && some !== every && found.size < 8) await match(some);
 	const plain = query.replace(/[%_]/g, " ").trim();
 	if (!found.size && plain) {
-		const rows = await env.DB.prepare("SELECT ref FROM search_idx WHERE kind = 'media' AND (ref = ? OR title LIKE ? OR body LIKE ?) LIMIT 300")
+		// By way of search_rows, which finds the entries of media without going through all the others.
+		const rows = await env.DB.prepare(
+			"SELECT s.ref FROM search_rows r CROSS JOIN search_idx s ON s.rowid = r.row WHERE r.ref >= 'M' AND r.ref < 'N' AND (s.ref = ? OR s.title LIKE ? OR s.body LIKE ?) LIMIT 300",
+		)
 			.bind(plain.toUpperCase(), `%${plain}%`, `%${plain}%`)
 			.all<{ ref: string }>();
 		add(rows.results);
 	}
 	if (found.size < 8 && env.SEARCH && plain) {
-		const near = await byMeaning(env.SEARCH, query).catch(() => null);
+		const near = await byMeaning(env.SEARCH, query, ["media"]).catch(() => null);
 		add((near?.chunks ?? []).flatMap((chunk) => chunk.item.key.match(/^media-(M\d{4,})\.md$/)?.[1] ?? []).map((ref) => ({ ref })));
 	}
 	return [...found];
@@ -65,14 +68,16 @@ export async function findMedia(env: Env, filter: MediaFilter): Promise<{ rows: 
 	}
 	if (filter.q?.trim()) {
 		const ids = await matching(env, filter.q);
+		// Nothing else narrows them, so only the page that is shown has to be fetched.
+		const page = where.length === 1 ? ids.slice(offset, offset + limit) : ids;
 		where.push("id IN (SELECT value FROM json_each(?))");
-		binds.push(JSON.stringify(ids));
+		binds.push(JSON.stringify(page));
 		const place = new Map(ids.map((id, i) => [id, i]));
 		const rows = await env.DB.prepare(`SELECT * FROM media WHERE ${where.join(" AND ")}`)
 			.bind(...binds)
 			.all<MediaRow>();
 		const ranked = rows.results.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
-		return { rows: ranked.slice(offset, offset + limit), total: ranked.length };
+		return page === ids ? { rows: ranked.slice(offset, offset + limit), total: ranked.length } : { rows: ranked, total: ids.length };
 	}
 	const [rows, count] = await Promise.all([
 		env.DB.prepare(

@@ -85,6 +85,17 @@ check("an out-of-range occurrence reports the true match count", missingExcerpt.
 const unconfirmedSpecimen = await call("claude", "read", excerptArgs);
 const forbiddenExcerpt = await call("companion", "read", { ...excerptArgs, specimen: true });
 check("excerpt access preserves researcher and specimen restrictions", unconfirmedSpecimen.refused && forbiddenExcerpt.refused);
+const long = `${"The ferry crosses at noon and again at dusk. ".repeat(1500)}The last crossing is at midnight.`;
+const longCopy = await call("claude", "capture", { url: `https://example.com/ferry-${stamp}`, title: "Ferry times", why: "smoke test", rating: 3, text: long });
+const longId = longCopy.text.match(/S\d{4,}/)?.[0];
+const pageOne = await call("claude", "read", { id: longId });
+const nextPage = Number(pageOne.text.match(/Continue with offset:(\d+)/)?.[1]);
+const pageTwo = await call("claude", "read", { id: longId, offset: nextPage });
+check(
+	"a long source is read page by page, to its end",
+	nextPage > 0 && !pageOne.text.includes("midnight") && pageTwo.text.includes("The last crossing is at midnight.") && pageTwo.text.includes("last page"),
+	pageTwo.text.slice(0, 300),
+);
 const readerCapture = await call("companion", "capture", { url: "https://example.com/x", title: "x", why: "x", rating: 1, text: "x".repeat(300) });
 check("a reader cannot capture", readerCapture.refused, readerCapture.text);
 

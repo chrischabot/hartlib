@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { reindex } from "../../src/admin";
-import { reviewFact } from "../../src/facts";
+import { reviewFact } from "../../src/fact-review";
 import { search } from "../../src/search";
 import { LANES, library } from "./harness";
 
@@ -70,4 +70,48 @@ test("an index by meaning that does not answer is not waited for", async () => {
 	const reply = await search(slow, claude, { query: "Curlews probe" });
 	expect(reply).toContain(fact);
 	expect(reply).toContain("Partial search: semantic index unavailable");
+});
+
+test("a chapter found by its meaning is named, and a search for one kind asks for that kind alone", async () => {
+	const book = await it.book("Ovens", "## Bricks\n\nFired clay holds the heat.\n\n## Doors\n\nIron, mostly.");
+	await it.settled();
+	const item = [...it.search.held].find(([key, content]) => key.startsWith(`book-${book}.`) && content.includes("Fired clay"))![0];
+	it.search.answer = [item];
+	expect(await search(it.env, claude, { query: "what keeps warmth", kinds: ["book"] })).toMatch(new RegExp(`${book} [\\s\\S]*chapter "Bricks": .*Fired clay`));
+	expect(it.search.asked.at(-1)).toMatchObject({ retrieval: { filters: { filename: { $gte: "book-", $lt: "book." } } } });
+	await search(it.env, claude, { query: "what keeps warmth", kinds: ["media", "fact"] });
+	expect(it.search.asked.at(-1)).toMatchObject({ retrieval: { filters: { filename: { $gte: "fact-", $lt: "media." } } } });
+	await search(it.env, claude, { query: "what keeps warmth" });
+	expect(JSON.stringify(it.search.asked.at(-1))).not.toContain("filters");
+});
+
+test("each kind keeps its place among the results, and a source shows the passage", async () => {
+	const source = await it.source(`${"Padding without the word. ".repeat(40)}Then the sluice was opened at last.`);
+	const fact = await it.fact("The sluice is of oak.");
+	const book = await it.book("Water", "## Sluice\n\nThe sluice lets the water by.");
+	const reply = await search(it.env, claude, { query: "sluice" });
+	for (const found of [source, fact, book]) expect(reply).toContain(found);
+	expect(reply).toMatch(new RegExp(`${source} .*\\n {4}.*Then the sluice was opened`));
+	expect(await search(it.env, companion, { query: "sluice" }), "a reader is given no source's words").not.toContain("was opened");
+});
+
+test("a word too short for the index is looked for in what the library wrote, and in the titles of sources", async () => {
+	const source = await it.source("Nothing here.");
+	await it.env.DB.prepare("UPDATE sources SET title = '价格 page' WHERE id = ?").bind(source).run();
+	const reply = await search(it.env, claude, { query: "价格" });
+	expect(reply).toContain(source);
+	expect(reply).toContain("of the sources only the titles were looked through");
+});
+
+test("an index that fails is not answered by reading everything", async () => {
+	const asked: string[] = [];
+	const DB = {
+		prepare: (sql: string) => {
+			asked.push(sql);
+			return it.env.DB.prepare(sql.includes("MATCH") ? "SELECT * FROM no_such_table WHERE ? = ?" : sql);
+		},
+	} as unknown as D1Database;
+	const reply = await search({ ...it.env, DB }, claude, { query: "sluice gate" });
+	expect(reply).toContain("full-text index");
+	expect(asked.filter((sql) => sql.includes("LIKE"))).toEqual([]);
 });

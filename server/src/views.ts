@@ -1,5 +1,5 @@
 // What a visitor is shown: the brief, records by id, lists of them, and history.
-import { listBooks, readBook } from "./books";
+import { citedIn, listBooks, readBook } from "./books";
 import { type Env, json, type Lane, logEvent, need, refuse } from "./core";
 import { addressedTo, type InquiryRow, notesOn, openRequests, type RequestRow, readInquiry, readRequest } from "./desk";
 import { readFact, readFacts } from "./facts";
@@ -7,7 +7,7 @@ import { HANDBOOK } from "./handbook.gen";
 import { readMedia } from "./media";
 import { listMedia } from "./media-find";
 import { pictureFor } from "./pictures";
-import type { BookData, FactData, RequestData, Statement } from "./records";
+import type { BookData, FactData, RequestData } from "./records";
 import { getSource, readSource, type SourceRow } from "./sources";
 import { listFacts } from "./tables";
 import { footnotes, today } from "./text";
@@ -199,7 +199,16 @@ export async function read(env: Env, lane: Lane, args: ReadArgs): Promise<string
 	if (args.list) return list(env, lane, args);
 	const id = (args.id ?? "").trim();
 	if (!/^[SFBIRNM]\d{4,}$/.test(id)) return refuse("read needs id (such as B0001, F0012, S0003, M0001, I0001, R0002, N0001) or list");
+	// A later page of a chapter's evidence. Its text came with the first, and is not sent again.
+	if (args.evidence && args.offset) {
+		const { named, ids } = await citedIn(env, id, args.chapter!, args.edition);
+		if (args.offset >= ids.length) return refuse(`the chapter cites ${ids.length} facts; offset ${args.offset} is past its end`);
+		return `${named}: ${await evidencePage(env, lane, ids, args.offset)}\nThe chapter's text is on the first page: leave offset out to read it.`;
+	}
 	let text: string;
+	// Asked for beside the record, which may be refused before they come. A fact brings its own, and a note has none.
+	const left = "FN".includes(id[0]!) ? Promise.resolve([]) : notesOn(env, id);
+	left.catch(() => undefined);
 	switch (id[0]) {
 		case "S": {
 			if (lane.scope === "reader") {
@@ -207,7 +216,7 @@ export async function read(env: Env, lane: Lane, args: ReadArgs): Promise<string
 				if (!s) return refuse(`no source ${id}`);
 				return `${s.id}  ${s.title}\naddress: ${s.url}\ncaptured ${s.captured}; witness: ${s.witness}${s.specimen ? "; specimen" : ""}\nA reader's key is given facts and books, not the stored text of sources.`;
 			}
-			text = await readSource(env, lane, id, args.specimen ?? false, args.around, args.occurrence);
+			text = await readSource(env, lane, id, args);
 			break;
 		}
 		case "F":
@@ -218,10 +227,7 @@ export async function read(env: Env, lane: Lane, args: ReadArgs): Promise<string
 				const marker = `\n## ${args.chapter}\n`;
 				const body = text.slice(text.lastIndexOf(marker) + marker.length);
 				const ids = [...footnotes(body)];
-				const offset = args.offset ?? 0;
-				const page = ids.slice(offset, offset + 8);
-				if (page.length) text += `\n\nCited facts and evidence in passage order:\n${await readFacts(env, lane, page)}`;
-				if (ids.length > offset + page.length) text += `\nContinue with evidence:true, the same edition and chapter, offset:${offset + page.length}.`;
+				if (ids.length) text += `\n\n${await evidencePage(env, lane, ids, 0)}`;
 			}
 			break;
 		}
@@ -242,13 +248,31 @@ export async function read(env: Env, lane: Lane, args: ReadArgs): Promise<string
 			return `${note.id}${note.on_id ? ` on ${note.on_id}` : ""} (${note.lane}, ${note.date})\n${note.text}`;
 		}
 	}
-	const notes = await notesOn(env, id);
+	const notes = await left;
 	return notes.length ? `${text}\n\nNotes left on ${id}:\n${notes.join("\n")}` : text;
+}
+
+const EVIDENCE = 8;
+
+async function evidencePage(env: Env, lane: Lane, ids: string[], offset: number): Promise<string> {
+	const page = ids.slice(offset, offset + EVIDENCE);
+	const more = offset + page.length < ids.length ? `\nContinue with evidence:true, the same edition and chapter, offset:${offset + page.length}.` : "";
+	return `Cited facts and evidence in passage order (${offset + 1} to ${offset + page.length} of ${ids.length}):\n${await readFacts(env, lane, page)}${more}`;
 }
 
 async function list(env: Env, lane: Lane, args: ReadArgs): Promise<string> {
 	const limit = Math.min(args.limit ?? 100, 300);
 	const offset = args.offset ?? 0;
+	/** A page of a list, which says how to go on when there may be more. */
+	const listed = (lines: string[], what: string): string =>
+		[
+			...lines,
+			lines.length === limit
+				? `${limit} ${what}; pass offset:${offset + limit} for more`
+				: lines.length || offset
+					? `${lines.length} ${what}`
+					: `no ${what.split(",")[0]}`,
+		].join("\n");
 	switch (args.list) {
 		case "facts":
 			return listFacts(env, args);
@@ -292,19 +316,25 @@ async function list(env: Env, lane: Lane, args: ReadArgs): Promise<string> {
 			);
 		}
 		case "requests": {
-			const rows = await env.DB.prepare("SELECT id, kind, status, from_lane, to_lane, data FROM requests ORDER BY id").all<RequestRow>();
-			return (
-				rows.results
-					.map((r) => `${r.id} [${r.kind}, ${r.status}] ${r.from_lane} -> ${r.to_lane}: ${String(json<RequestData>(r.data, {}).what ?? "").slice(0, 110)}`)
-					.join("\n") || "no requests"
+			const rows = await env.DB.prepare(
+				"SELECT id, kind, status, from_lane, to_lane, substr(json_extract(data, '$.what'), 1, 110) AS what FROM requests ORDER BY id DESC LIMIT ? OFFSET ?",
+			)
+				.bind(limit, offset)
+				.all<RequestRow & { what: string | null }>();
+			return listed(
+				rows.results.map((r) => `${r.id} [${r.kind}, ${r.status}] ${r.from_lane} -> ${r.to_lane}: ${r.what ?? ""}`),
+				"requests, newest first",
 			);
 		}
 		case "inquiries": {
-			const rows = await env.DB.prepare("SELECT id, state, sittings, budget, statement FROM inquiries ORDER BY id").all<InquiryRow>();
-			return (
-				rows.results
-					.map((i) => `${i.id} [${i.state}, sitting ${i.sittings} of ${i.budget}] ${String(json<Statement>(i.statement, {}).objective ?? "").slice(0, 140)}`)
-					.join("\n") || "no inquiries"
+			const rows = await env.DB.prepare(
+				"SELECT id, state, sittings, budget, substr(json_extract(statement, '$.objective'), 1, 140) AS objective FROM inquiries ORDER BY id LIMIT ? OFFSET ?",
+			)
+				.bind(limit, offset)
+				.all<InquiryRow & { objective: string | null }>();
+			return listed(
+				rows.results.map((i) => `${i.id} [${i.state}, sitting ${i.sittings} of ${i.budget}] ${i.objective ?? ""}`),
+				"inquiries",
 			);
 		}
 		default: {
@@ -328,7 +358,7 @@ export async function history(env: Env, lane: Lane, args: { ref?: string; since?
 	const limit = Math.min(args.limit ?? 60, 300);
 	const lines: string[] = [];
 	if (args.ref?.startsWith("B")) {
-		const editions = await env.DB.prepare("SELECT edition, lane, date, note, length(text) AS size FROM book_text WHERE book_id = ? ORDER BY edition")
+		const editions = await env.DB.prepare("SELECT edition, lane, date, note, size FROM book_text WHERE book_id = ? ORDER BY edition")
 			.bind(args.ref)
 			.all<{ edition: number; lane: string; date: string; note: string | null; size: number }>();
 		for (const e of editions.results) lines.push(`edition ${e.edition}: ${e.date} ${e.lane}, ${e.note ?? ""} (${e.size} characters)`);

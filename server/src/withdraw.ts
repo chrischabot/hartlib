@@ -1,4 +1,5 @@
-import { type Env, type Lane, logEvent, need, refuse, unindexing, unindexSemantic } from "./core";
+import { type Env, type Lane, logEvent, need, refuse, unindexing } from "./core";
+import { unindexSemantic } from "./meaning";
 
 /**
  * The owner takes back work that should never have been filed, such as a debugging session
@@ -127,6 +128,7 @@ export async function withdraw(env: Env, lane: Lane, args: { id: string; why?: s
 			? [
 					db.prepare(`DELETE FROM marks WHERE book IN (${holds(bookIds)})`).bind(list(bookIds)),
 					db.prepare(`DELETE FROM attachments WHERE book IN (${holds(bookIds)})`).bind(list(bookIds)),
+					db.prepare(`DELETE FROM book_pieces WHERE book_id IN (${holds(bookIds)})`).bind(list(bookIds)),
 					db.prepare(`DELETE FROM book_text WHERE book_id IN (${holds(bookIds)})`).bind(list(bookIds)),
 					db.prepare(`DELETE FROM books WHERE id IN (${holds(bookIds)})`).bind(list(bookIds)),
 				]
@@ -145,11 +147,7 @@ export async function withdraw(env: Env, lane: Lane, args: { id: string; why?: s
 		db.prepare(`DELETE FROM events WHERE ref IN (${refs})`).bind(list(removed)),
 	]);
 	await Promise.all(sources.filter((s) => s.blob_key).map((s) => env.BLOBS.delete(s.blob_key!).catch(() => undefined)));
-	const left = await unindexSemantic(env, [
-		...bookIds.map((b) => `book-${b}.md`),
-		...facts.map((f) => `fact-${f}.md`),
-		...sources.map((s) => `source-${s.id}.md`),
-	]);
+	const left = await unindexSemantic(env, [...bookIds.map((b) => `book-${b}`), ...facts.map((f) => `fact-${f}`), ...sources.map((s) => `source-${s.id}`)]);
 	await logEvent(env, lane, "withdraw", id, { why: args.why, removed });
 	return `withdrew ${summary}${left.length ? `; still in the index by meaning, because it could not be reached: ${left.join(" ")}` : ""}`;
 }

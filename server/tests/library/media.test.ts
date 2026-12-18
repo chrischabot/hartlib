@@ -118,13 +118,6 @@ describe("adding a file", () => {
 		expect(await found("cormorant")).toEqual([]);
 	});
 
-	test("an entry written by the version before this one does not stop the next", async () => {
-		await it.media("before.png", fresh());
-		await it.env.DB.prepare("INSERT INTO search_idx (kind, ref, part, title, body) VALUES ('note', 'X0', 'text', 'Old', 'Old')").run();
-		expect(await it.media("after.png", fresh())).toContain("kept");
-		await it.env.DB.prepare("DELETE FROM search_idx WHERE ref = 'X0'").run();
-	});
-
 	test("an entry is replaced and removed without reading the rest of the index", async () => {
 		const full = Array.from({ length: 150 }, (_, i) => indexing(it.env, "note", `X${i}`, "text", "Filler", `Filler ${i}`));
 		for (let i = 0; i < full.length; i += 50) await it.env.DB.batch(full.slice(i, i + 50).flat());
@@ -169,6 +162,20 @@ describe("describing", () => {
 		];
 		expect(await updateMany(it.env, claude, items, it.ctx)).toBe(`${a} updated: "a1"\nREFUSED (M9999): no media M9999\n${b} updated: "Quay"`);
 		expect(await found("pelican")).toEqual([a]);
+	});
+
+	test("an item named twice in one call is changed in the order given", async () => {
+		const item = id(await it.media("twice.png", fresh()));
+		await updateMany(
+			it.env,
+			claude,
+			[
+				{ id: item, title: "First", describe: "A stile." },
+				{ id: item, title: "Second" },
+			],
+			it.ctx,
+		);
+		expect(await getMedia(it.env, item)).toMatchObject({ title: "Second", description: "A stile." });
 	});
 
 	test("what is sent with a file already held fills what nobody has said, and replaces nothing", async () => {
@@ -342,7 +349,7 @@ test("a PDF captured as a source is stored as words that can be quoted, and a sc
 	});
 	it.web.set("https://maker.test/scan.pdf", { type: "application/octet-stream", body: pdf("") });
 	const source = id(await take("https://maker.test/manual"));
-	expect(await readSource(it.env, claude, source, false)).toContain("[page 1]\nTurn the brass key twice");
+	expect(await readSource(it.env, claude, source)).toContain("[page 1]\nTurn the brass key twice");
 	await it.fact("The key is turned twice.", { evidence: { kind: "quotation", source, quote: "Turn the brass key twice", origin: "the maker" } });
 	await expect(take("https://maker.test/scan.pdf")).rejects.toThrow(/probably a scan.*upload its pages as images/);
 });
@@ -362,4 +369,39 @@ test("an upload to a busy library is told to come again, and one that cannot be 
 	expect((await ask("D1_ERROR: D1 DB exceeded its CPU time limit and was reset.")).status).toBe(503);
 	const broken = await ask("something else");
 	expect([broken.status, await broken.text()]).toEqual([500, expect.stringContaining("a file that did arrive is not doubled")]);
+});
+
+test("large documents are read one after another, and one that is cut short does not hold up the rest for good", async () => {
+	const { inTurn } = await import("../../src/media");
+	let together = 0;
+	let most = 0;
+	const work = async (): Promise<string> => {
+		most = Math.max(most, ++together);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		together--;
+		return "read";
+	};
+	const failing = inTurn(async () => {
+		throw new Error("damaged");
+	});
+	await expect(failing).rejects.toThrow("damaged");
+	expect(await Promise.all([inTurn(work), inTurn(work), inTurn(work)])).toEqual(["read", "read", "read"]);
+	expect(most).toBe(1);
+});
+
+test("a picture too large for an agent is not taken into memory to find that out", async () => {
+	const { pictureFor } = await import("../../src/pictures");
+	const item = id(await it.media("storm.gif", new Uint8Array(4_100_000).fill(7)));
+	let taken = false;
+	const BLOBS = {
+		get: async (key: string) => {
+			const object = (await it.env.BLOBS.get(key))!;
+			const pull = (): void => {
+				taken = true;
+			};
+			return { size: object.size, body: new ReadableStream({ pull }, { highWaterMark: 0 }) };
+		},
+	} as unknown as R2Bucket;
+	expect(await pictureFor({ ...it.env, BLOBS }, item)).toBeNull();
+	expect(taken).toBe(false);
 });

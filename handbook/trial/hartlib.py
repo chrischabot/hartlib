@@ -98,6 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("guide"); p.add_argument("name")
     p = sub.add_parser("search"); p.add_argument("words", nargs="+")
     p = sub.add_parser("read"); p.add_argument("id"); p.add_argument("--specimen", action="store_true")
+    p.add_argument("--offset", type=int, default=0, help="for a long source: where to go on reading, as its last page said")
     p = sub.add_parser("capture")
     p.add_argument("--url", required=True); p.add_argument("--file"); p.add_argument("--title", required=True)
     p.add_argument("--why", required=True); p.add_argument("--rating", type=int, choices=range(1, 6), required=True)

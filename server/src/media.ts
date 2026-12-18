@@ -1,8 +1,9 @@
 // Media: the owner's own pictures, documents, slides and recordings, kept beside the books they illustrate. A source is
 // evidence from somewhere else and answers for a fact; a media item is material, and answers to its title and description.
-import { type Env, eventOf, indexing, indexSemantic, json, type Lane, logEvent, need, nextId, Refusal, refuse, unindexing, unindexSemantic } from "./core";
+import { type Env, eventOf, indexing, json, type Lane, logEvent, need, nextId, Refusal, refuse, severally, unindexing } from "./core";
 import { documentText, hasWords } from "./documents";
 import { kindOf, type MediaKind, typeOf } from "./file-types";
+import { indexSemantic, unindexSemantic } from "./meaning";
 import { same, sign } from "./reader/auth";
 import { embeds, injected, now, parts, untrusted } from "./text";
 
@@ -214,12 +215,41 @@ export async function finishMedia(env: Env, row: MediaRow, ctx?: ExecutionContex
 	return { text, problem };
 }
 
+/** A document of more than this is read alone, because several at once would be more than the Worker's memory. */
+const LARGE_BYTES = 1_000_000;
+/** How long to wait for the one before, which may have been cut short with its request and never say that it is done. */
+const TURN_MS = 20_000;
+let reading: Promise<unknown> = Promise.resolve();
+
+/** Large documents that arrive together are read one after another. */
+export async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+	const before = reading;
+	let done = (): void => undefined;
+	reading = new Promise<void>((resolve) => {
+		done = resolve;
+	});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const enough = new Promise<void>((resolve) => {
+		timer = setTimeout(resolve, TURN_MS);
+	});
+	await Promise.race([before, enough]);
+	clearTimeout(timer);
+	try {
+		return await work();
+	} finally {
+		done();
+	}
+}
+
 async function wordsOf(env: Env, row: MediaRow): Promise<{ text: string; problem: string }> {
 	if (row.size > READABLE_BYTES) return { text: "", problem: "it is too large for the library to read, so search finds it by its title and description" };
-	const object = await env.BLOBS.get(row.blob_key);
-	if (!object) return { text: "", problem: "its file is missing from storage" };
+	const words = async (): Promise<string | null> => {
+		const object = await env.BLOBS.get(row.blob_key);
+		return object && documentText(await object.arrayBuffer(), row.type, true);
+	};
 	try {
-		const text = await documentText(await object.arrayBuffer(), row.type);
+		const text = await (row.size > LARGE_BYTES ? inTurn(words) : words());
+		if (text === null) return { text: "", problem: "its file is missing from storage" };
 		if (text.length > TEXT_LIMIT) return { text: text.slice(0, TEXT_LIMIT), problem: `the rest of its ${text.length} characters is in the file only` };
 		return { text, problem: text ? "" : "it holds no text, probably because it is a scan, so describe what is in it" };
 	} catch (error) {
@@ -227,9 +257,10 @@ async function wordsOf(env: Env, row: MediaRow): Promise<{ text: string; problem
 	}
 }
 
-export async function updateMedia(env: Env, lane: Lane, id: string, about: About, ctx?: ExecutionContext): Promise<string> {
+/** held is the item as a caller has just read it, to save reading it again. */
+export async function updateMedia(env: Env, lane: Lane, id: string, about: About, ctx?: ExecutionContext, held?: MediaRow): Promise<string> {
 	need(lane, "researcher", "owner");
-	const row = await getMedia(env, id);
+	const row = held ?? (await getMedia(env, id));
 	if (!row) return refuse(`no media ${id}`);
 	const said = checked(lane, about);
 	if (Object.values(said).every((value) => value === undefined)) refuse("say what to change: title, describe, collection or tags");
@@ -241,7 +272,8 @@ export async function updateMedia(env: Env, lane: Lane, id: string, about: About
 		collection: said.collection ?? row.collection,
 		tags: said.tags ?? row.tags,
 	};
-	const text = await mediaText(env, id);
+	// A picture or a recording has no text to look for.
+	const text = hasWords(row.type) ? await mediaText(env, id) : "";
 	await env.DB.batch([
 		env.DB.prepare("UPDATE media SET title = ?, description = ?, described_by = ?, collection = ?, tags = ? WHERE id = ?").bind(
 			next.title,
@@ -260,17 +292,25 @@ export async function updateMedia(env: Env, lane: Lane, id: string, about: About
 	return `${id} updated: "${next.title}"`;
 }
 
-/** Many items in one call. Each is changed or refused on its own. */
+/** Many items in one call. Each is changed or refused on its own, and an item named twice is changed in the order given. */
 export async function updateMany(env: Env, lane: Lane, items: Array<About & { id: string }>, ctx?: ExecutionContext): Promise<string> {
-	const lines: string[] = [];
-	for (const { id, ...about } of items) {
-		try {
-			lines.push(await updateMedia(env, lane, id, about, ctx));
-		} catch (error) {
-			if (!(error instanceof Refusal)) throw error;
-			lines.push(`REFUSED (${id}): ${error.message}`);
+	const ids = [...new Set(items.map((item) => item.id))];
+	const rows = await env.DB.prepare("SELECT * FROM media WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<MediaRow>();
+	const held = new Map(rows.results.map((row) => [row.id, row]));
+	const lines: string[] = new Array(items.length);
+	await severally(ids, 4, async (wanted) => {
+		let row = held.get(wanted);
+		for (const [i, { id, ...about }] of items.entries()) {
+			if (id !== wanted) continue;
+			try {
+				lines[i] = await updateMedia(env, lane, id, about, ctx, row);
+			} catch (error) {
+				if (!(error instanceof Refusal)) throw error;
+				lines[i] = `REFUSED (${id}): ${error.message}`;
+			}
+			row = undefined;
 		}
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -344,7 +384,7 @@ export async function deleteMedia(env: Env, lane: Lane, id: string): Promise<str
 		...unindexing(env, [id]),
 		env.DB.prepare("DELETE FROM media WHERE id = ?").bind(id),
 	]);
-	const left = await unindexSemantic(env, [`media-${id}.md`]);
+	const left = await unindexSemantic(env, [`media-${id}`]);
 	await logEvent(env, lane, "delete-media", id, { title: row.title, name: row.name });
 	return [
 		`${id} ("${row.title}") deleted`,
@@ -372,9 +412,8 @@ export async function linkOpens(env: Env, id: string, query: URLSearchParams): P
 export async function readMedia(env: Env, lane: Lane, id: string, offset = 0): Promise<string> {
 	const row = await getMedia(env, id);
 	if (!row) return refuse(`no media ${id}`);
-	const places = await placesOf(env, id);
+	const [places, text] = await Promise.all([placesOf(env, id), hasWords(row.type) ? mediaText(env, id) : ""]);
 	const open = opensTo(lane, row);
-	const text = await mediaText(env, id);
 	const lines = [
 		`${row.id}  ${row.title}`,
 		[row.kind, row.width && row.height ? `${row.width} x ${row.height}` : "", sizeOf(row.size), row.name, `added ${row.added.slice(0, 10)} by ${row.lane}`]

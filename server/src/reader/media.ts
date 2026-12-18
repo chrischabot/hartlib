@@ -3,7 +3,7 @@
 import { partKey, slug } from "../../web/route";
 import type { Attached, MediaDetail, MediaItem, MediaPage } from "../../web/types";
 import type { Env, Lane } from "../core";
-import { gridRows, table } from "../documents";
+import { gridRows, hasWords, table } from "../documents";
 import { isPlainText, PDF, WEB_IMAGE } from "../file-types";
 import { attachedTo, getMedia, type MediaRow, mediaText, opensTo, placesOf, sizeOf, tagsOf } from "../media";
 import { collections, findMedia, type MediaFilter, tagsIn } from "../media-find";
@@ -44,8 +44,13 @@ export async function mediaIn(env: Env, text: string): Promise<Media> {
 	return new Map(rows.results.map((row) => [row.id, row]));
 }
 
-export async function mediaPage(env: Env, filter: MediaFilter): Promise<MediaPage> {
-	const [{ rows, total }, shelves, tags] = await Promise.all([findMedia(env, { limit: PAGE, ...filter }), collections(env), tagsIn(env, filter.collection)]);
+/** A strip stands beside a search and offers nothing to narrow it by, so what there is to choose from is not gathered. */
+export async function mediaPage(env: Env, filter: MediaFilter, strip = false): Promise<MediaPage> {
+	const [{ rows, total }, shelves, tags] = await Promise.all([
+		findMedia(env, { limit: PAGE, ...filter }),
+		strip ? [] : collections(env),
+		strip ? [] : tagsIn(env, filter.collection),
+	]);
 	return { items: rows.map(item), total, collections: shelves, tags };
 }
 
@@ -53,7 +58,7 @@ export async function mediaDetail(env: Env, lane: Lane, id: string): Promise<Med
 	const row = await getMedia(env, id);
 	if (!row) return null;
 	const reads = opensTo(lane, row) && row.type !== PDF;
-	const [places, text] = await Promise.all([placesOf(env, id), mediaText(env, id)]);
+	const [places, text] = await Promise.all([placesOf(env, id), hasWords(row.type) ? mediaText(env, id) : ""]);
 	const shown = !reads ? "" : text.length > SHOWN ? `${text.slice(0, SHOWN)}\n\nThe rest is in the file.` : text;
 	const grid = GRIDS[row.type];
 	// Markdown and what was read out of an Office file are set as prose; any other text keeps its own lines.

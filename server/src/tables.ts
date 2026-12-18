@@ -95,12 +95,18 @@ export async function compare(env: Env, args: { keys?: string[]; products?: stri
 	const ended = new Set(replacements.results.map((r) => r.prior));
 	const facts = rows.results.filter((f) => !ended.has(f.id));
 	const products = args.products?.length ? args.products : [...new Set(facts.map((f) => f.subject!))].sort();
+	const cells = new Map<string, FactRow[]>();
+	const place = (key: string, subject: string): string => `${key}\u0000${subject}`;
+	for (const fact of facts) {
+		const at = place(fact.key!, fact.subject!);
+		cells.set(at, [...(cells.get(at) ?? []), fact]);
+	}
 	const keys = args.keys?.length ? args.keys : [...new Set(facts.map((f) => f.key!))].sort();
 	const lines = [`| Attribute | ${products.join(" | ")} |`, `|---|${products.map(() => "---|").join("")}`];
 	for (const key of keys) {
-		const cells = products.map((product) => {
-			const cell = facts.filter((f) => f.key === key && f.subject === product);
-			if (!cell.length) return "unknown";
+		const row = products.map((product) => {
+			const cell = cells.get(place(key, product));
+			if (!cell) return "unknown";
 			const values: string[] = [];
 			for (const fact of cell) {
 				const value = json<unknown>(fact.value, fact.value);
@@ -112,7 +118,7 @@ export async function compare(env: Env, args: { keys?: string[]; products?: stri
 			const marks = cell.map((f) => f.id + (f.status === "checked" ? "" : f.status === "contested" ? "!" : "?")).join(" ");
 			return `${values.join(", ")} (${marks})`;
 		});
-		lines.push(`| \`${key}\` | ${cells.join(" | ")} |`);
+		lines.push(`| \`${key}\` | ${row.join(" | ")} |`);
 	}
 	lines.push(
 		"",

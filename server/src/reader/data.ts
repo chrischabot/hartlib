@@ -4,12 +4,12 @@
 
 import { partKey, slug } from "../../web/route";
 import type { Book, BookSummary, Chapter, Excerpt, Fact, LatestItem, Marks, SearchHit, Shelf } from "../../web/types";
-import { verdictAtEdition } from "../books";
-import { type Env, json } from "../core";
+import { type Env, json, Refusal } from "../core";
+import { bookText } from "../editions";
 import { type FactRow, returned } from "../facts";
 import type { BookData, Evidence, FactData } from "../records";
 import { type SourceRow, sourceText } from "../sources";
-import { matchOf, now, phrases, RANKED, terms } from "../text";
+import { matchOf, now, passage, phrases, RANKED, terms } from "../text";
 import { preview, renderChapter } from "./markdown";
 import { mediaIn } from "./media";
 
@@ -123,122 +123,122 @@ function revisedAt(data: BookData): Map<string, { edition: number; date: string 
 
 type FullRow = BookRow & { lane: string; family: string; data: string; folded_into: string | null; part_of: string | null };
 
-/** One stored book's chapters at an edition, with html rendered for those that want it. */
-async function chaptersOf(
-	env: Env,
-	row: FullRow,
-	at: number,
-	html: (key: string, title: string) => boolean,
-	part?: string,
-): Promise<{ chapters: Chapter[]; date: string } | null> {
-	const text = await env.DB.prepare("SELECT text, date FROM book_text WHERE book_id = ? AND edition = ?")
-		.bind(row.id, at)
-		.first<{ text: string; date: string }>();
-	if (!text) return null;
-	const data = json<BookData>(row.data, {});
-	const revised = revisedAt(data);
-	const firstDate =
-		(await env.DB.prepare("SELECT date FROM book_text WHERE book_id = ? AND edition = 1").bind(row.id).first<{ date: string }>())?.date ?? row.date;
+interface Section {
+	key: string;
+	title: string;
+	body: string;
+}
 
+/** A stored text cut into what the reading room calls chapters, each with its place in an address. For a part, under the part's title. */
+function sectionsOf(text: string, part?: string): Section[] {
 	// The part before the first chapter holds the title and a line of filing details, which the page shows elsewhere.
-	const parts = text.text.replace(/\r/g, "").split(/^## /m);
-	const preface = (parts.shift() ?? "")
+	const [before = "", ...rest] = text.replace(/\r/g, "").split(/^## /m);
+	const preface = before
 		.replace(/^# .*$/m, "")
 		.split(/\n\s*\n/)
 		.filter((p) => p.trim() && !/^(Kind|Subjects|Study type|Inquiry|Date|Written by):/m.test(p.trim()))
 		.join("\n\n")
 		.trim();
-	const raw: Array<{ title: string; body: string }> = parts.map((p) => {
+	const raw = rest.map((p) => {
 		const nl = p.indexOf("\n");
 		return { title: (nl === -1 ? p : p.slice(0, nl)).trim(), body: nl === -1 ? "" : p.slice(nl + 1) };
 	});
 	if (preface) raw.unshift({ title: "Preface", body: preface });
-
-	const media = await mediaIn(env, text.text);
 	const used = new Set<string>();
-	const chapters: Chapter[] = raw.map(({ title, body }) => {
+	return raw.map(({ title, body }) => {
 		const base = part ? partKey(part, title) : slug(title);
 		let key = base;
 		for (let n = 2; used.has(key); n++) key = `${base}-${n}`;
 		used.add(key);
+		return { key, title, body };
+	});
+}
+
+/** One stored book's chapters at an edition, without their words. */
+function chaptersOf(row: FullRow, at: number, sections: Section[], part?: string): Chapter[] {
+	const data = json<BookData>(row.data, {});
+	const revised = revisedAt(data);
+	return sections.map(({ key, title, body }) => {
 		const when = revised.get(title);
-		const facts = new Set(body.match(/F\d{4,}/g) ?? []).size;
 		const revise = at === row.edition ? data.needs_revision?.[title] : undefined;
 		return {
 			key,
 			title,
 			preview: preview(body),
-			facts,
+			facts: new Set(body.match(/F\d{4,}/g) ?? []).size,
 			edition: when && when.edition <= at ? when.edition : 1,
-			date: when && when.edition <= at ? when.date : firstDate,
-			...(html(key, title) ? { html: renderChapter(body, media) } : {}),
+			// A book keeps the date it was filed on, whatever its edition.
+			date: when && when.edition <= at ? when.date : row.date,
 			...(revise ? { revise: String(revise) } : {}),
 			...(part ? { part, book: row.id } : {}),
 		};
 	});
-	return { chapters, date: text.date };
 }
 
 const FULL = "SELECT b.*, json_extract(i.statement, '$.shelf') AS shelf FROM books b LEFT JOIN inquiries i ON i.id = b.inquiry";
+const NOW = "SELECT b.id, t.text, t.date FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition";
 
 /**
- * A book at one edition, ready to read. A book in parts brings its own chapters and then each part's, under the
- * part's title; a part's chapters carry html only when asked for by key (only), because a whole book in parts
- * runs to hundreds of pages. A folded book opens as the book it was folded into.
+ * A book as an outline: what each chapter is, and the words of one, the chapter opened (by key) or else the first. The
+ * others are fetched as they are read, because a book can run to hundreds of pages. A book in parts brings its own
+ * chapters and then each part's, under the part's title. A folded book opens as the book it was folded into.
  */
-export async function loadBook(env: Env, id: string, edition?: number, only?: string): Promise<Book | null> {
-	const row = await env.DB.prepare(`${FULL} WHERE b.id = ?`).bind(id).first<FullRow>();
+export async function loadBook(env: Env, id: string, edition?: number, open?: string): Promise<Book | null> {
+	const [found, bound, current] = await env.DB.batch<unknown>([
+		env.DB.prepare(`${FULL} WHERE b.id = ?`).bind(id),
+		env.DB.prepare(`${FULL} WHERE b.part_of = ? AND b.folded_into IS NULL ORDER BY b.position, b.id`).bind(id),
+		env.DB.prepare(`${NOW} WHERE b.id = ?1 OR (b.part_of = ?1 AND b.folded_into IS NULL)`).bind(id),
+	]);
+	const row = found!.results[0] as FullRow | undefined;
 	if (!row) return null;
-	if (row.folded_into && row.folded_into !== id) return loadBook(env, row.folded_into, undefined, only);
-	const parts = (await env.DB.prepare(`${FULL} WHERE b.part_of = ? AND b.folded_into IS NULL ORDER BY b.position, b.id`).bind(id).all<FullRow>()).results;
-	const version = parts.length ? parts.reduce((n, p) => n + p.edition, row.edition) : undefined;
-	const at = parts.length ? row.edition : edition && edition <= row.edition ? edition : row.edition;
-	const own = await chaptersOf(env, row, at, () => true);
+	if (row.folded_into && row.folded_into !== id) return loadBook(env, row.folded_into, undefined, open);
+	const parts = bound!.results as FullRow[];
+	const texts = new Map((current!.results as Array<{ id: string; text: string; date: string }>).map((text) => [text.id, text]));
+	const at = !parts.length && edition && edition < row.edition ? edition : row.edition;
+	const own = texts.get(id);
 	if (!own) return null;
-	const chapters = [...own.chapters];
-	let date = own.date;
-	for (const part of parts) {
-		const got = await chaptersOf(env, part, part.edition, (key) => key === only, part.title);
-		if (!got) continue;
-		chapters.push(...got.chapters);
-		if (got.date > date) date = got.date;
-	}
-	const data = json<BookData>(row.data, {});
-	const verdict = verdictAtEdition(data, at);
+	const held = [
+		{ row, at, sections: sectionsOf(at === row.edition ? own.text : await bookText(env, id, at)), part: undefined as string | undefined },
+		...parts.flatMap((part) => {
+			const text = texts.get(part.id);
+			return text ? [{ row: part, at: part.edition, sections: sectionsOf(text.text, part.title), part: part.title }] : [];
+		}),
+	];
+	const sections = held.flatMap((book) => book.sections);
+	const shown = sections.find(({ key }) => key === open) ?? sections.find(({ title }) => slug(title) === open) ?? sections[0];
+	const html = shown && renderChapter(shown.body, await mediaIn(env, shown.body));
 	return {
 		id: row.id,
 		title: row.title,
 		kind: row.kind,
 		edition: at,
-		date,
+		date: [own.date, ...parts.map((part) => texts.get(part.id)?.date ?? "")].sort().at(-1)!,
 		lane: row.lane,
 		family: row.family,
 		shelf: row.kind === "report" ? "Reports" : row.shelf || "Other studies",
-		...(verdict ? { verdict: { result: verdict.result, edition: verdict.edition, lane: verdict.lane } } : {}),
-		...(parts.length ? { version, parts: parts.map((p) => ({ id: p.id, title: p.title, edition: p.edition })) } : {}),
-		chapters,
-		complete: true,
+		...(parts.length
+			? { version: parts.reduce((n, p) => n + p.edition, row.edition), parts: parts.map((p) => ({ id: p.id, title: p.title, edition: p.edition })) }
+			: {}),
+		chapters: held
+			.flatMap((book) => chaptersOf(book.row, book.at, book.sections, book.part))
+			.map((chapter) => (chapter.key === shown?.key ? { ...chapter, html } : chapter)),
 	};
 }
 
-/** One chapter's html from one stored book at one edition, for a part's chapter opened inside its whole book. */
-export async function chapterHtml(env: Env, id: string, edition: number, title: string): Promise<string | null> {
-	const text = await env.DB.prepare("SELECT text FROM book_text WHERE book_id = ? AND edition = ?").bind(id, edition).first<{ text: string }>();
-	if (!text) return null;
-	for (const p of text.text.replace(/\r/g, "").split(/^## /m).slice(1)) {
-		const nl = p.indexOf("\n");
-		if ((nl === -1 ? p : p.slice(0, nl)).trim() === title) {
-			const body = nl === -1 ? "" : p.slice(nl + 1);
-			return renderChapter(body, await mediaIn(env, body));
-		}
-	}
-	return null;
-}
-
-/** The same book with only one chapter's html, for the page's first paint. */
-export function trimBook(book: Book, keep: string | undefined): Book {
-	const key = keep ?? book.chapters[0]?.key;
-	return { ...book, complete: false, chapters: book.chapters.map((c) => (c.key === key ? c : { ...c, html: undefined })) };
+/** One chapter's words, from one stored book at one edition, by its key in the book that is open. */
+export async function chapterHtml(env: Env, id: string, edition: number, key: string): Promise<string | null> {
+	const [row, text] = await Promise.all([
+		env.DB.prepare("SELECT title, part_of FROM books WHERE id = ?").bind(id).first<{ title: string; part_of: string | null }>(),
+		bookText(env, id, edition).catch((error) => {
+			if (error instanceof Refusal) return null;
+			throw error;
+		}),
+	]);
+	if (!row || text === null) return null;
+	const sections = sectionsOf(text, row.part_of ? row.title : undefined);
+	// A page opened before this version of the room asks by title.
+	const found = sections.find((section) => section.key === key) ?? sections.find((section) => section.title === key);
+	return found ? renderChapter(found.body, await mediaIn(env, found.body)) : null;
 }
 
 /** What this reader has read in a book, and in each of its parts, which keep marks of their own. */
@@ -295,7 +295,13 @@ interface LatestRow {
 
 /** The newest chapter revisions and newly filed books across the library, cached until the library next changes. */
 async function latestRows(env: Env): Promise<LatestRow[]> {
-	const version = (await env.DB.prepare("SELECT MAX(seq) AS v FROM events").first<{ v: number }>())?.v ?? 0;
+	// Only what changes a book changes this list. The condition is that of the index events_books, word for word.
+	const version =
+		(
+			await env.DB.prepare("SELECT MAX(seq) AS v FROM events WHERE action IN ('book', 'revise', 'fold', 'unfold', 'attach', 'detach', 'withdraw')").first<{
+				v: number;
+			}>()
+		)?.v ?? 0;
 	const cache = (caches as CacheStorage & { default: Cache }).default;
 	const key = new Request(`${env.ORIGIN}/__latest/3/${version}`);
 	const hit = await cache.match(key).catch(() => undefined);
@@ -305,7 +311,7 @@ async function latestRows(env: Env): Promise<LatestRow[]> {
 			"SELECT b.id AS book, b.title, b.part_of AS whole, w.title AS wholeTitle, json_extract(r.value, '$.chapter') AS chapter, json_extract(r.value, '$.edition') AS edition, json_extract(r.value, '$.date') AS date, coalesce(json_extract(r.value, '$.note'), json_extract(r.value, '$.reason')) AS note FROM books b LEFT JOIN books w ON w.id = b.part_of, json_each(b.data, '$.revisions') r WHERE b.folded_into IS NULL ORDER BY date DESC, edition DESC LIMIT 600",
 		).all<LatestRow>(),
 		env.DB.prepare(
-			"SELECT b.id AS book, b.title, b.kind, NULL AS chapter, 1 AS edition, t.date, substr(t.text, 1, 4000) AS note FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = 1 WHERE b.folded_into IS NULL AND b.part_of IS NULL ORDER BY b.id DESC LIMIT 60",
+			"SELECT b.id AS book, b.title, b.kind, NULL AS chapter, 1 AS edition, t.date, substr(CASE WHEN t.pieces IS NULL THEN t.text ELSE (SELECT p.text FROM book_pieces p WHERE p.book_id = t.book_id AND p.sha = json_extract(t.pieces, '$[1]')) END, 1, 4000) AS note FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = 1 WHERE b.folded_into IS NULL AND b.part_of IS NULL ORDER BY b.id DESC LIMIT 60",
 		).all<LatestRow & { kind: string }>(),
 	]);
 	// A newly filed book is shown with the opening of its first chapter.
@@ -442,8 +448,9 @@ export async function search(env: Env, query: string): Promise<SearchHit[]> {
 	type Row = { ref: string; part: string; snip: string; title: string; whole: string | null; wholeTitle: string | null };
 	let rows: Row[] = [];
 	const first = words[0] ?? query.trim();
-	const sql = (where: string): string =>
-		`SELECT s.ref, s.part, substr(s.body, max(1, instr(lower(s.body), lower(?)) - 70), 240) AS snip, b.title, b.part_of AS whole, w.title AS wholeTitle FROM search_idx s JOIN books b ON b.id = s.ref LEFT JOIN books w ON w.id = b.part_of WHERE ${where} AND s.kind = 'book' AND b.folded_into IS NULL`;
+	let failed = false;
+	const sql = (where: string, from = "search_idx s"): string =>
+		`SELECT s.ref, s.part, ${passage("s.body", 70, 240)} AS snip, b.title, b.part_of AS whole, w.title AS wholeTitle FROM ${from} JOIN books b ON b.id = s.ref LEFT JOIN books w ON w.id = b.part_of WHERE ${where} AND s.kind = 'book' AND b.folded_into IS NULL`;
 	if (words.length) {
 		try {
 			rows = (
@@ -460,13 +467,16 @@ export async function search(env: Env, query: string): Promise<SearchHit[]> {
 				rows.push(...more.filter((m) => !rows.some((r) => r.ref === m.ref && r.part === m.part)));
 			}
 		} catch {
-			rows = [];
+			failed = true;
 		}
 	}
-	if (!rows.length && query.trim()) {
+	if (!rows.length && !failed && query.trim()) {
+		// Too short for the index, so the chapters are read through: by way of search_rows, which knows them from all else.
 		const like = `%${query.trim().replace(/[%_]/g, " ")}%`;
 		rows = (
-			await env.DB.prepare(`${sql("(s.body LIKE ? OR s.title LIKE ?)")} LIMIT 40`)
+			await env.DB.prepare(
+				`${sql("r.ref >= 'B' AND r.ref < 'C' AND (s.body LIKE ? OR s.title LIKE ?)", "search_rows r CROSS JOIN search_idx s ON s.rowid = r.row")} LIMIT 40`,
+			)
 				.bind(query.trim(), like, like)
 				.all<Row>()
 		).results;

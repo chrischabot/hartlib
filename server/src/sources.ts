@@ -1,11 +1,14 @@
 // Sources: the library's own copy of what a researcher cites.
-import { type Env, indexSemantic, indexText, json, type Lane, logEvent, need, nextId, refuse } from "./core";
+import { type Env, eventOf, indexing, json, type Lane, logEvent, need, nextId, refuse } from "./core";
 import { documentText, hasWords } from "./documents";
+import { ask, bodyWithin, PAGE_LIMIT, TooLarge } from "./fetching";
 import { bareType, isPlainText, typeOf } from "./file-types";
+import { indexSemantic } from "./meaning";
 import type { SourceData } from "./records";
-import { htmlToText, looksBlocked, normalizeUrl, now, parts, sha256, today, untrusted } from "./text";
+import { htmlToText, looksBlocked, normalizeUrl, now, PART, parts, sha256, today, untrusted } from "./text";
 
-const AGENT = "hartlib/1.0 (research library; +https://github.com/chrischabot/hartlib)";
+/** What one read of a source returns. A longer copy is read page by page, or around a passage. */
+const PAGE = 60_000;
 const READ_VIA = new Set(["library_copy", "own_browser", "repository", "summary_tool", "snippet"]);
 const IMAGE_TYPES: Record<string, string> = {
 	"image/png": "png",
@@ -55,9 +58,10 @@ export interface SourceRow {
 async function robotsAllows(url: URL): Promise<boolean> {
 	let rules: string;
 	try {
-		const response = await fetch(`${url.protocol}//${url.host}/robots.txt`, { headers: { "User-Agent": AGENT } });
+		const response = await ask(`${url.protocol}//${url.host}/robots.txt`, 10);
 		if (!response.ok) return true;
-		rules = await response.text();
+		// The standard asks a reader to take in half a megabyte of rules at the least.
+		rules = new TextDecoder().decode(await bodyWithin(response, 500_000, true));
 	} catch {
 		return true;
 	}
@@ -189,17 +193,18 @@ export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: Exe
 			);
 		}
 		let response: Response;
+		let bytes = new ArrayBuffer(0);
 		try {
-			response = await fetch(args.url, { headers: { "User-Agent": AGENT, Accept: "text/markdown, text/html;q=0.9, */*;q=0.5" }, redirect: "follow" });
+			response = await ask(args.url, 30, { Accept: "text/markdown, text/html;q=0.9, */*;q=0.5" });
+			if (response.ok) bytes = await bodyWithin(response, PAGE_LIMIT);
 		} catch (error) {
+			if (error instanceof TooLarge) return refuse("the page is larger than 20 MB; capture the part you need");
 			return refuse(`the library could not copy ${args.url} (${String(error)}). Save the page from your own browser and upload it`);
 		}
 		if (!response.ok) {
 			refuse(`the library could not copy ${args.url} (HTTP ${response.status}). Save the page from your own browser and upload it`);
 		}
 		const type = bareType(response.headers.get("content-type"));
-		const bytes = await response.arrayBuffer();
-		if (bytes.byteLength > 20_000_000) refuse("the page is larger than 20 MB; capture the part you need");
 		if (IMAGE_TYPES[type]) image = { bytes, type };
 		else {
 			raw = bytes;
@@ -233,6 +238,8 @@ export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: Exe
 	}
 	const data: SourceData = image ? { description_by: lane.name } : {};
 	if (args.arrival) data.arrival = args.arrival;
+	const kept = parts(text);
+	const entry = (part: string, i: number) => indexing(env, args.specimen ? "specimen" : "source", id, `text:${i}`, args.title, part);
 	await env.DB.batch([
 		env.DB.prepare(
 			"INSERT INTO sources (id, url, norm, title, why, rating, read_via, witness, specimen, media, status, captured, lane, sha256, previous, blob_key, data) " +
@@ -255,16 +262,18 @@ export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: Exe
 			blobKey,
 			JSON.stringify(data),
 		),
-		...parts(text).map((part, i) => env.DB.prepare("INSERT INTO source_text (id, part, text) VALUES (?, ?, ?)").bind(id, i, part)),
+		...kept.map((part, i) => env.DB.prepare("INSERT INTO source_text (id, part, text) VALUES (?, ?, ?)").bind(id, i, part)),
+		...entry(kept[0]!, 0),
+		eventOf(env, lane, "capture", id, { url: args.url, witness, media: image ? "image" : "text" }),
 	]);
-	for (const [i, part] of parts(text).entries()) await indexText(env, args.specimen ? "specimen" : "source", id, `text:${i}`, args.title, part);
+	// A page this long is rare. The rest of its entries go one at a time, so that no request to the database is too large.
+	for (const [i, part] of kept.entries()) if (i > 0) await env.DB.batch(entry(part, i));
 	if (!args.specimen) indexSemantic(env, ctx, `source-${id}.md`, `# ${args.title}\n\nSource ${id}. ${args.url}\n\n${text}`);
 	// The source now holds the bytes. The copy sent to the upload address would outlive a purge.
 	if (upload) {
 		await env.BLOBS.delete(upload.blob_key);
 		await env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(upload.id).run();
 	}
-	await logEvent(env, lane, "capture", id, { url: args.url, witness, media: image ? "image" : "text" });
 
 	const lines = [`${id} stored (${text.length} characters, witness: ${witness}). Read it with read, and quote from that copy.`];
 	if (held) lines.push(`It is a later copy of ${held.id}.`);
@@ -283,7 +292,38 @@ export async function getSource(env: Env, id: string): Promise<SourceRow | null>
 	return env.DB.prepare("SELECT * FROM sources WHERE id = ?").bind(id).first<SourceRow>();
 }
 
-export async function readSource(env: Env, lane: Lane, id: string, specimen: boolean, around?: string, occurrence = 1): Promise<string> {
+/** What a copy says from offset on, as far as a page goes. A long copy is kept in parts, and only the one asked for is fetched. */
+async function pageOf(env: Env, id: string, offset: number): Promise<{ page: string; about: string }> {
+	const at = Math.floor(offset / PART);
+	const rows = (
+		await env.DB.prepare("SELECT length(text) AS size, CASE WHEN part = ? THEN text END AS text FROM source_text WHERE id = ? ORDER BY part")
+			.bind(at, id)
+			.all<{ size: number; text: string | null }>()
+	).results;
+	if (!rows.length) return refuse(`no stored copy for ${id}`);
+	const size = rows.reduce((sum, row) => sum + row.size, 0);
+	const text = rows[at]?.text ?? "";
+	const start = offset - at * PART;
+	if (offset && start >= text.length) return refuse(`${id} has ${size} characters; offset ${offset} is past its end`);
+	let end = Math.min(start + PAGE, text.length);
+	// A character written as two units is not cut in half.
+	if (/[\uDC00-\uDFFF]/.test(text.charAt(end))) end--;
+	const next = end < text.length ? at * PART + end : at + 1 < rows.length ? (at + 1) * PART : null;
+	const about =
+		offset || next !== null
+			? `Characters ${offset} to ${at * PART + end} of ${size}. ${next === null ? "This is its last page." : `Continue with offset:${next}, or go to a passage with around.`}`
+			: "";
+	return { page: text.slice(start, end), about };
+}
+
+export interface SourceView {
+	specimen?: boolean;
+	around?: string;
+	occurrence?: number;
+	offset?: number;
+}
+
+export async function readSource(env: Env, lane: Lane, id: string, { specimen, around, occurrence = 1, offset = 0 }: SourceView = {}): Promise<string> {
 	need(lane, "researcher", "owner");
 	const source = await getSource(env, id);
 	if (!source) return refuse(`no source ${id}`);
@@ -310,27 +350,29 @@ export async function readSource(env: Env, lane: Lane, id: string, specimen: boo
 				: "The description has not been reviewed against the image.",
 		);
 	}
-	let text = await sourceText(env, id);
-	if (around !== undefined) {
-		let count = 0;
-		let selected = -1;
-		for (let start = text.indexOf(around); start !== -1; start = text.indexOf(around, start + around.length)) {
-			if (++count === occurrence) selected = start;
-		}
-		if (selected === -1) {
-			return refuse(`${id} has ${count} exact matches. Try a shorter verbatim fragment, select an available occurrence, or omit around to read the copy`);
-		}
-		const end = selected + around.length;
-		let from = Math.max(0, selected - 800);
-		let to = Math.min(text.length, end + 800);
-		// A substring boundary must preserve both halves of a non-BMP character.
-		if (from > 0 && /[\uDC00-\uDFFF]/.test(text.charAt(from))) from--;
-		if (to < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(to))) to++;
-		head.push(
-			`Exact match ${occurrence} of ${count}. Match [${selected}, ${end}), excerpt [${from}, ${to}) of ${text.length} UTF-16 code units. Omit around to inspect the full copy.`,
-		);
-		text = text.slice(from, to);
+	if (around === undefined) {
+		const { page, about } = await pageOf(env, id, offset);
+		return [...head, ...(about ? [about] : []), "", await untrusted(id, page)].join("\n");
 	}
+	let text = await sourceText(env, id);
+	let count = 0;
+	let selected = -1;
+	for (let start = text.indexOf(around); start !== -1; start = text.indexOf(around, start + around.length)) {
+		if (++count === occurrence) selected = start;
+	}
+	if (selected === -1) {
+		return refuse(`${id} has ${count} exact matches. Try a shorter verbatim fragment, select an available occurrence, or omit around to read the copy`);
+	}
+	const end = selected + around.length;
+	let from = Math.max(0, selected - 800);
+	let to = Math.min(text.length, end + 800);
+	// A substring boundary must preserve both halves of a non-BMP character.
+	if (from > 0 && /[\uDC00-\uDFFF]/.test(text.charAt(from))) from--;
+	if (to < text.length && /[\uDC00-\uDFFF]/.test(text.charAt(to))) to++;
+	head.push(
+		`Exact match ${occurrence} of ${count}. Match [${selected}, ${end}), excerpt [${from}, ${to}) of ${text.length} UTF-16 code units. Omit around to inspect the full copy.`,
+	);
+	text = text.slice(from, to);
 	return [...head, "", await untrusted(id, text)].join("\n");
 }
 

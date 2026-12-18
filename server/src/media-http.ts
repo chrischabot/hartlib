@@ -70,12 +70,12 @@ async function receive(
 	try {
 		// Everything that can be refused is, before the file is read.
 		need(lane, "researcher", "owner");
-		if (about.book) await chapterAt(env, about.book, about.chapter ?? "");
+		const page = about.book ? await chapterAt(env, about.book, about.chapter ?? "") : undefined;
 		const stored = await store(request, env);
 		if (stored instanceof Response) return stored;
 		const kept = await keepMedia(env, lane, { ...stored, name, type: request.headers.get("Content-Type") }, about, ctx);
 		if (!about.book) return kept;
-		const attached = await attach(env, lane, { ids: [kept.row.id], book: about.book, chapter: about.chapter ?? "", caption: about.caption });
+		const attached = await attach(env, lane, { ids: [kept.row.id], book: about.book, chapter: about.chapter ?? "", caption: about.caption }, page);
 		return { ...kept, said: `${kept.said}; ${attached}` };
 	} catch (error) {
 		if (error instanceof Refusal) return text(`REFUSED: ${error.message}.`, 422);

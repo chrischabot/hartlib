@@ -1,9 +1,11 @@
 // Owner-only upkeep: bringing a folder library into the catalogue, and rebuilding the semantic index.
-import { type Env, indexing, json, unindexing } from "./core";
+import { chapterEntries } from "./books";
+import { type Env, indexing, json, severally, unindexing } from "./core";
+import { bookItems } from "./meaning";
 import { finishMedia, type MediaRow, mediaText, semanticMedia } from "./media";
 import type { BookReview, Evidence, FactData, SourceData } from "./records";
 import { sourceText } from "./sources";
-import { embeds, footnotes, normalizeText, parts, splitChapters } from "./text";
+import { embeds, footnotes, normalizeText, parts, sha256, splitChapters } from "./text";
 
 /** A record as the folder library wrote it: the fields the catalogue has columns for, and others that go into data. */
 type Filed<Columns> = Columns & { [more: string]: unknown };
@@ -111,6 +113,8 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 		done.sources = (done.sources ?? 0) + 1;
 	}
 
+	if (body.sources?.length) statements.push(env.DB.prepare("DELETE FROM proven"));
+
 	for (const fact of body.facts ?? []) {
 		const data: FactData & Record<string, unknown> = {};
 		for (const [k, v] of Object.entries(fact)) if (!FACT_COLUMNS.has(k)) data[k] = v;
@@ -167,23 +171,15 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 				inquiry ?? null,
 				JSON.stringify(rest),
 			),
-			env.DB.prepare("INSERT OR REPLACE INTO book_text (book_id, edition, text, lane, date, note) VALUES (?, ?, ?, ?, ?, 'imported')").bind(
-				id,
-				edition,
-				text,
-				lane,
-				date,
-			),
+			env.DB.prepare(
+				"INSERT OR REPLACE INTO book_text (book_id, edition, text, size, lane, date, note) VALUES (?1, ?2, ?3, length(?3), ?4, ?5, 'imported')",
+			).bind(id, edition, text, lane, date),
 		);
 		for (const earlier of editions ?? []) {
 			statements.push(
-				env.DB.prepare("INSERT OR REPLACE INTO book_text (book_id, edition, text, lane, date, note) VALUES (?, ?, ?, ?, ?, 'imported')").bind(
-					id,
-					earlier.edition,
-					earlier.text,
-					lane,
-					date,
-				),
+				env.DB.prepare(
+					"INSERT OR REPLACE INTO book_text (book_id, edition, text, size, lane, date, note) VALUES (?1, ?2, ?3, length(?3), ?4, ?5, 'imported')",
+				).bind(id, earlier.edition, earlier.text, lane, date),
 			);
 		}
 		statements.push(...unindexing(env, [id]));
@@ -258,10 +254,22 @@ export async function importRecords(env: Env, body: ImportBody): Promise<Record<
 	return done;
 }
 
-/** Upload a slice of the catalogue to the semantic index. Call repeatedly with the returned `next` until it is null. */
+/** Which parts of these records the full-text index holds. */
+async function entriesOf(env: Env, refs: string[]): Promise<Map<string, Set<string>>> {
+	const rows = await env.DB.prepare("SELECT ref, part FROM search_rows WHERE ref IN (SELECT value FROM json_each(?))")
+		.bind(JSON.stringify(refs))
+		.all<{ ref: string; part: string }>();
+	const held = new Map(refs.map((ref) => [ref, new Set<string>()]));
+	for (const { ref, part } of rows.results) held.get(ref)!.add(part);
+	return held;
+}
+
+/** Upload a slice of the catalogue to the semantic index, and put back what the full-text index lacks of it. Call repeatedly with the returned `next` until it is null. */
 export async function reindex(env: Env, kind: string, after: string, count: number): Promise<{ indexed: number; next: string | null; error?: string }> {
 	if (!env.SEARCH) return { indexed: 0, next: null, error: "no semantic index is bound" };
 	let rows: Array<{ id: string; name: string; content: string }> = [];
+	/** Where the next slice of books begins, since a book is many items. */
+	let last: string | null | undefined;
 	if (kind === "source") {
 		const found = await env.DB.prepare("SELECT id, title, url FROM sources WHERE id > ? AND specimen = 0 AND status != 'purged' ORDER BY id LIMIT ?")
 			.bind(after, count)
@@ -272,6 +280,13 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 		const found = await env.DB.prepare("SELECT id, text, attribution, subject, key FROM facts WHERE id > ? AND status != 'retired' ORDER BY id LIMIT ?")
 			.bind(after, count)
 			.all<{ id: string; text: string; attribution: string; subject: string | null; key: string | null }>();
+		const held = await entriesOf(
+			env,
+			found.results.map((f) => f.id),
+		);
+		for (const f of found.results)
+			if (!held.get(f.id)!.has("text"))
+				await env.DB.batch(indexing(env, "fact", f.id, "text", [f.subject, f.key].filter(Boolean).join(" "), `${f.text}\n${f.attribution}`));
 		rows = found.results.map((f) => ({
 			id: f.id,
 			name: `fact-${f.id}.md`,
@@ -288,7 +303,16 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 		)
 			.bind(after, count)
 			.all<{ id: string; title: string; kind: string; text: string }>();
-		rows = found.results.map((b) => ({ id: b.id, name: `book-${b.id}.md`, content: `# ${b.title}\n\nBook ${b.id} (${b.kind}).\n\n${b.text}` }));
+		last = found.results.length === count ? found.results.at(-1)!.id : null;
+		const held = await entriesOf(
+			env,
+			found.results.map((b) => b.id),
+		);
+		for (const b of found.results) {
+			const lacking = new Set([...splitChapters(b.text).keys()].filter((name) => !held.get(b.id)!.has(name)));
+			if (lacking.size) await env.DB.batch(chapterEntries(env, b, b.text, lacking));
+		}
+		rows = found.results.flatMap((b) => bookItems(b, b.text).map((item) => ({ id: b.id, ...item })));
 	}
 	let indexed = 0;
 	let error: string | undefined;
@@ -298,52 +322,113 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 		if (result.status === "fulfilled") indexed++;
 		else error = `${rows[i]!.id}: ${String(result.reason).slice(0, 200)}`;
 	});
-	return { indexed, next: rows.length === count ? rows.at(-1)!.id : null, error };
+	return { indexed, next: last === undefined ? (rows.length === count ? rows.at(-1)!.id : null) : last, error };
 }
 
-/** The catalogue checked against itself: every quotation is in its stored copy, every checked fact has a supporting verdict, every footnote and every placed or attached media item resolves. */
-export async function check(env: Env, after: string, count: number): Promise<{ checked: number; next: string | null; problems: string[] }> {
+/** What a fact's quotations rest on. While it is the same, a passage once found in its source is there still: a stored copy is never edited. */
+const sealOf = (evidence: string, sources: string[], shas: Map<string, string | null>): Promise<string> | null =>
+	sources.every((id) => shas.get(id)) ? sha256(JSON.stringify([evidence, sources.map((id) => shas.get(id))])) : null;
+
+/**
+ * The catalogue checked against itself: every quotation is in its stored copy, every checked fact has a supporting
+ * verdict, every footnote and every placed or attached media item resolves, and every earlier edition can be put
+ * together. Every record a search should find is in the full-text index. A quotation found sound before is passed over unless its evidence changed, or everything is asked for (full).
+ */
+export async function check(
+	env: Env,
+	after: string,
+	count: number,
+	full = false,
+): Promise<{ checked: number; read: number; next: string | null; problems: string[] }> {
 	const problems: string[] = [];
-	const facts = await env.DB.prepare("SELECT id, status, family, evidence, data FROM facts WHERE id > ? ORDER BY id LIMIT ?")
+	const facts = await env.DB.prepare(
+		"SELECT f.id, f.status, f.evidence, f.data, p.seal FROM facts f LEFT JOIN proven p ON p.fact = f.id WHERE f.id > ? ORDER BY f.id LIMIT ?",
+	)
 		.bind(after, count)
-		.all<{ id: string; status: string; family: string; evidence: string; data: string }>();
-	const quoted = new Map<string, Array<{ fact: string; quote: string }>>();
+		.all<{ id: string; status: string; evidence: string; data: string; seal: string | null }>();
+	const quoting: Array<{ fact: string; evidence: string; held: string | null; quotes: Array<{ source: string; quote: string }> }> = [];
 	for (const fact of facts.results) {
 		const evidence = json<Evidence>(fact.evidence, {});
 		const data = json<FactData>(fact.data, {});
-		if (evidence.kind === "quotation" && fact.status !== "retired") {
-			for (const item of [evidence, ...(evidence.more ?? [])]) {
-				const source = item.source ?? "";
-				quoted.set(source, [...(quoted.get(source) ?? []), { fact: fact.id, quote: item.quote ?? "" }]);
-			}
-		}
-		const verdicts = data.verdicts ?? [];
-		if (fact.status === "checked" && !verdicts.some((v) => v.verdict === "supported")) problems.push(`${fact.id} is checked without a supporting verdict`);
+		if (evidence.kind === "quotation" && fact.status !== "retired")
+			quoting.push({
+				fact: fact.id,
+				evidence: fact.evidence,
+				held: fact.seal,
+				quotes: [evidence, ...(evidence.more ?? [])].map((item) => ({ source: item.source ?? "", quote: item.quote ?? "" })),
+			});
+		if (fact.status === "checked" && !(data.verdicts ?? []).some((v) => v.verdict === "supported"))
+			problems.push(`${fact.id} is checked without a supporting verdict`);
+	}
+	const cited = [...new Set(quoting.flatMap(({ quotes }) => quotes.map(({ source }) => source)))];
+	const rows = await env.DB.prepare("SELECT id, sha256 FROM sources WHERE status != 'purged' AND id IN (SELECT value FROM json_each(?))")
+		.bind(JSON.stringify(cited))
+		.all<{ id: string; sha256: string | null }>();
+	const shas = new Map(rows.results.map((row) => [row.id, row.sha256]));
+	const quoted = new Map<string, Array<{ fact: string; quote: string }>>();
+	const seals = new Map<string, string>();
+	for (const { fact, evidence, held, quotes } of quoting) {
+		const seal = await sealOf(
+			evidence,
+			quotes.map(({ source }) => source),
+			shas,
+		);
+		if (seal && seal === held && !full) continue;
+		if (seal) seals.set(fact, seal);
+		for (const { source, quote } of quotes) quoted.set(source, [...(quoted.get(source) ?? []), { fact, quote }]);
 	}
 	// One stored copy at a time: a hundred of them together are more than the Worker's memory.
 	for (const [source, quotes] of quoted) {
 		const text = await sourceText(env, source).then(normalizeText, () => null);
 		for (const { fact, quote } of quotes) {
-			if (text === null) problems.push(`${fact} cites ${source}, which has no stored copy`);
-			else if (!text.includes(normalizeText(quote))) problems.push(`${fact}: its passage is not in ${source}`);
+			if (text?.includes(normalizeText(quote))) continue;
+			seals.delete(fact);
+			problems.push(text === null ? `${fact} cites ${source}, which has no stored copy` : `${fact}: its passage is not in ${source}`);
 		}
 	}
-	if (!after) {
-		const known = new Set((await env.DB.prepare("SELECT id FROM facts").all<{ id: string }>()).results.map((f) => f.id));
-		const media = new Set((await env.DB.prepare("SELECT id FROM media").all<{ id: string }>()).results.map((m) => m.id));
-		const attached = (await env.DB.prepare("SELECT book, chapter, media FROM attachments").all<{ book: string; chapter: string; media: string }>()).results;
-		const books = (await env.DB.prepare("SELECT id FROM books").all<{ id: string }>()).results;
-		for (const { id } of books) {
-			const text =
-				(await env.DB.prepare("SELECT t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition WHERE b.id = ?")
-					.bind(id)
-					.first<string>("text")) ?? "";
-			for (const cited of footnotes(text)) if (!known.has(cited)) problems.push(`${id} cites ${cited}, which does not exist`);
-			for (const placed of embeds(text)) if (!media.has(placed)) problems.push(`${id} shows ${placed}, which does not exist`);
-			const chapters = splitChapters(text);
-			for (const a of attached.filter((a) => a.book === id))
-				if (!chapters.has(a.chapter)) problems.push(`${a.media} is attached to ${id}, chapter "${a.chapter}", which does not exist`);
-		}
-	}
-	return { checked: facts.results.length, next: facts.results.length === count ? facts.results.at(-1)!.id : null, problems };
+	if (seals.size)
+		await env.DB.prepare("INSERT OR REPLACE INTO proven (fact, seal) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)")
+			.bind(JSON.stringify([...seals]))
+			.run();
+	if (!after) problems.push(...(await checkBooks(env)));
+	return { checked: facts.results.length, read: quoted.size, next: facts.results.length === count ? facts.results.at(-1)!.id : null, problems };
+}
+
+async function checkBooks(env: Env): Promise<string[]> {
+	const problems: string[] = [];
+	const [facts, items, attached, books, broken, entries, lost] = await Promise.all([
+		env.DB.prepare("SELECT id FROM facts").all<{ id: string }>(),
+		env.DB.prepare("SELECT id FROM media").all<{ id: string }>(),
+		env.DB.prepare("SELECT book, chapter, media FROM attachments").all<{ book: string; chapter: string; media: string }>(),
+		env.DB.prepare("SELECT id, folded_into FROM books").all<{ id: string; folded_into: string | null }>(),
+		env.DB.prepare(
+			"SELECT DISTINCT t.book_id, t.edition FROM book_text t, json_each(t.pieces) p WHERE t.pieces IS NOT NULL AND NOT EXISTS (SELECT 1 FROM book_pieces k WHERE k.book_id = t.book_id AND k.sha = p.value) LIMIT 20",
+		).all<{ book_id: string; edition: number }>(),
+		env.DB.prepare("SELECT ref, part FROM search_rows WHERE ref >= 'B' AND ref < 'C'").all<{ ref: string; part: string }>(),
+		env.DB.prepare(
+			`SELECT id FROM facts WHERE status != 'retired' AND NOT EXISTS (SELECT 1 FROM search_rows WHERE ref = facts.id)
+			UNION ALL SELECT t.id FROM source_text t JOIN sources s ON s.id = t.id WHERE s.status != 'purged' AND NOT EXISTS (SELECT 1 FROM search_rows WHERE ref = t.id AND part = 'text:' || t.part)
+			UNION ALL SELECT id FROM media WHERE NOT EXISTS (SELECT 1 FROM search_rows WHERE ref = media.id) LIMIT 20`,
+		).all<{ id: string }>(),
+	]);
+	const indexed = new Set(entries.results.map(({ ref, part }) => `${ref}|${part}`));
+	for (const { id } of lost.results) problems.push(`${id} is not in the full-text index`);
+	for (const { book_id, edition } of broken.results) problems.push(`${book_id} edition ${edition} has lost a chapter`);
+	const known = new Set(facts.results.map((f) => f.id));
+	const media = new Set(items.results.map((m) => m.id));
+	// A few texts at a time, for the same reason as the stored copies.
+	await severally(books.results, 4, async ({ id, folded_into }) => {
+		const text =
+			(await env.DB.prepare("SELECT t.text FROM books b JOIN book_text t ON t.book_id = b.id AND t.edition = b.edition WHERE b.id = ?")
+				.bind(id)
+				.first<string>("text")) ?? "";
+		for (const cited of footnotes(text)) if (!known.has(cited)) problems.push(`${id} cites ${cited}, which does not exist`);
+		for (const placed of embeds(text)) if (!media.has(placed)) problems.push(`${id} shows ${placed}, which does not exist`);
+		const chapters = splitChapters(text);
+		if (!folded_into)
+			for (const name of chapters.keys()) if (!indexed.has(`${id}|${name}`)) problems.push(`${id}, chapter "${name}", is not in the full-text index`);
+		for (const a of attached.results.filter((a) => a.book === id))
+			if (!chapters.has(a.chapter)) problems.push(`${a.media} is attached to ${id}, chapter "${a.chapter}", which does not exist`);
+	});
+	return problems;
 }

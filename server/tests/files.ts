@@ -78,13 +78,14 @@ export const slides = (): Uint8Array<ArrayBuffer> => {
 	});
 };
 
-export const workbook = (): Uint8Array<ArrayBuffer> =>
+const CREATURES =
+	'<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>Hit points</t></is></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="C2"><v>12</v></c></row>';
+export const workbook = (rows = CREATURES): Uint8Array<ArrayBuffer> =>
 	zip({
 		"xl/workbook.xml": '<workbook xmlns:r="r"><sheets><sheet name="Creatures" sheetId="1" r:id="rId1"/></sheets></workbook>',
 		"xl/_rels/workbook.xml.rels": relations(relation("rId1", "/xl/worksheets/sheet1.xml")),
 		"xl/sharedStrings.xml": "<sst><si><t>Name</t></si><si><r><t>Reed</t></r><r><t>moth</t></r></si></sst>",
-		"xl/worksheets/sheet1.xml":
-			'<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>Hit points</t></is></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="C2"><v>12</v></c></row></sheetData></worksheet>',
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
 	});
 
 /** One page per line of text. A page given nothing is blank, as every page of a scan is to a reader of words. */

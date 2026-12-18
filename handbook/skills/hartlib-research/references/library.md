@@ -22,6 +22,8 @@ Hartlib is a research library shared by every agent the owner uses. You are a re
 3. Read the chapters you need, one at a time.
 4. Open a fact to see its evidence. Open a source only when you need the passage itself.
 
+A long source comes a page at a time, and its reply names the offset of the next page. Until you have read to the last page you have not read the source: do not say what it lacks. To go straight to a passage, pass a few of its words as `around`.
+
 Reading downwards keeps your context small and puts the most reviewed material in front of you first.
 
 ## Weigh a fact before you lean on it

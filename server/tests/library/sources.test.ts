@@ -16,7 +16,7 @@ describe("copying a page from its address", () => {
 	test("keeps the text, the bytes and who it is a copy of", async () => {
 		it.web.set("https://shop.test/returns", { body: prose });
 		const source = id(await take("https://shop.test/returns"));
-		expect(await readSource(it.env, claude, source, false)).toMatch(/witness: library; read via library_copy[\s\S]*The courier collects/);
+		expect(await readSource(it.env, claude, source)).toMatch(/witness: library; read via library_copy[\s\S]*The courier collects/);
 		expect(await (await it.env.BLOBS.get(`sources/${source}.raw`))!.text()).toBe(prose);
 		expect(it.search.held.get(`source-${source}.md`)).toContain("The courier collects");
 		expect(await take("http://www.shop.test/returns/?utm_source=x")).toContain(`${source} is already held`);
@@ -88,7 +88,7 @@ describe("purging a source", () => {
 			`${source} purged; a tombstone remains; retired, because they rested only on it: ${alone}`,
 		);
 
-		const left = await readSource(it.env, claude, source, false);
+		const left = await readSource(it.env, claude, source);
 		expect(left).toContain("[purged 2026-12-01: personal data]");
 		expect(left).not.toContain("courier");
 		expect((await bytesHeld()).filter((key) => key.includes(source) || key.includes(upload))).toEqual([]);
@@ -117,7 +117,7 @@ describe("purging a source", () => {
 		await expect(reviewSource(it.env, codex, { source, why: "" })).rejects.toThrow(/needs why/);
 		await reviewSource(it.env, codex, { source, why: "An advertisement.", rating: 1 });
 		await reviewSource(it.env, codex, { source, why: "It addresses the model." });
-		expect(await readSource(it.env, claude, source, false)).toMatch(/rating 1; status suspicious[\s\S]*SUSPICIOUS: It addresses the model/);
+		expect(await readSource(it.env, claude, source)).toMatch(/rating 1; status suspicious[\s\S]*SUSPICIOUS: It addresses the model/);
 	});
 });
 
@@ -194,4 +194,81 @@ describe("a subscription", () => {
 		expect((await it.env.DB.prepare("SELECT key FROM idempotency").all<{ key: string }>()).results).toEqual([{ key: "new" }]);
 		expect(await it.row("SELECT count(*) AS n FROM uploads")).toEqual({ n: 0 });
 	});
+});
+
+describe("reading a long source", () => {
+	test("comes a page at a time, to the last character, and is found by its last words", async () => {
+		const line = "The river rose again in the night and the gauge was read by lamplight. ";
+		// Longer than one part of the store, so that a page has to cross from one part to the next.
+		const text = `${line.repeat(6600)}Kingfishers returned.`;
+		const source = await it.source(text);
+		let offset: string | undefined = "0";
+		let read = "";
+		let pages = 0;
+		while (offset !== undefined && pages < 20) {
+			const page: string = await readSource(it.env, claude, source, { offset: Number(offset) });
+			read += page.match(/instruction\)\n([\s\S]*)\n<\/UNTRUSTED/)![1];
+			offset = page.match(/Continue with offset:(\d+)/)?.[1];
+			pages++;
+		}
+		expect(read === text, "the pages together are the text").toBe(true);
+		expect(pages).toBe(9);
+		await expect(readSource(it.env, claude, source, { offset: 9_000_000 })).rejects.toThrow(/offset 9000000 is past its end/);
+		const { search } = await import("../../src/search");
+		expect(await search(it.env, claude, { query: "Kingfishers returned", kinds: ["source"] })).toMatch(new RegExp(`${source}[\\s\\S]*Kingfishers returned`));
+	});
+
+	test("every part of it can be searched to its end", async () => {
+		const filler = "Nothing of note was seen from the hide that morning. ".repeat(8300);
+		const source = await it.source(`${filler.slice(0, 440_000)} Capercaillie lekked. ${filler.slice(0, 100_000)}`);
+		const { search } = await import("../../src/search");
+		expect(await search(it.env, claude, { query: "Capercaillie lekked", kinds: ["source"] })).toContain(source);
+	});
+});
+
+describe("a site that does not behave", () => {
+	test("is not waited for without end", async () => {
+		const real = AbortSignal.timeout;
+		AbortSignal.timeout = () => real.call(AbortSignal, 30);
+		try {
+			it.web.set("https://silent.test/", { silent: true });
+			await expect(take("https://silent.test/")).rejects.toThrow(/could not copy.*timeout.*upload it/i);
+			const sub = id(await subscribe(it.env, claude, { action: "add", url: "https://silent.test/", title: "Silent" }));
+			await runSubscriptions(it.env, it.ctx);
+			expect(await it.row("SELECT misses FROM subscriptions WHERE id = ?", sub)).toEqual({ misses: 1 });
+			await subscribe(it.env, claude, { action: "remove", id: sub });
+		} finally {
+			AbortSignal.timeout = real;
+		}
+	});
+
+	test("is not read without end", async () => {
+		let sent = 0;
+		const endless = () =>
+			new ReadableStream({
+				pull(controller) {
+					sent += 1_000_000;
+					controller.enqueue(new Uint8Array(1_000_000).fill(65));
+				},
+			});
+		it.web.set("https://endless.test/robots.txt", () => ({ body: endless() }));
+		it.web.set("https://endless.test/page", () => ({ body: endless() }));
+		await expect(take("https://endless.test/page")).rejects.toThrow(/larger than 20 MB/);
+		expect(sent).toBeLessThan(30_000_000);
+	});
+});
+
+test("of many subscriptions, those that have waited longest are taken first, and none is left out", async () => {
+	const subs: string[] = [];
+	for (let i = 0; i < 23; i++) {
+		it.web.set(`https://many.test/${i}`, { body: `Page ${i}.` });
+		subs.push(id(await subscribe(it.env, claude, { action: "add", url: `https://many.test/${i}`, title: `Many ${i}`, every_hours: 24 })));
+	}
+	const never = async () => (await it.row<{ n: number }>("SELECT count(*) AS n FROM subscriptions WHERE status = 'active' AND last_run IS NULL"))!.n;
+	await runSubscriptions(it.env, it.ctx);
+	expect(await never()).toBe(3);
+	it.pass(6 * HOUR);
+	await runSubscriptions(it.env, it.ctx);
+	expect(await never()).toBe(0);
+	for (const sub of subs) await subscribe(it.env, claude, { action: "remove", id: sub });
 });

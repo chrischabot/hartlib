@@ -1,6 +1,7 @@
 // Purging: the owner removes a source's content for good, because it should not be held at all.
-import { type Env, type Lane, logEvent, need, refuse, unindexing, unindexSemantic } from "./core";
-import { retireRestingOn } from "./facts";
+import { type Env, type Lane, logEvent, need, refuse, unindexing } from "./core";
+import { retireRestingOn } from "./fact-review";
+import { unindexSemantic } from "./meaning";
 import { getSource } from "./sources";
 import { today } from "./text";
 
@@ -17,7 +18,7 @@ export async function purgeSource(env: Env, lane: Lane, id: string, why: string)
 		...unindexing(env, [id]),
 	]);
 	const retired = await retireRestingOn(env, lane, id, why);
-	const left = await unindexSemantic(env, [`source-${id}.md`]);
+	const left = await unindexSemantic(env, [`source-${id}`]);
 	await logEvent(env, lane, "purge", id, { why, retired });
 	return [
 		`${id} purged; a tombstone remains`,
