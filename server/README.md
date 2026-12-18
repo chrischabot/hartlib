@@ -102,7 +102,7 @@ Dependencies are pinned a little behind the newest releases because a release mu
 
 ## What is not built
 
-- Notices reach an agent on its next tool reply and at session start, not as a push. The MCP endpoint is stateless, so the only event a listening client gets is that the tools may have changed, when it connects: a release cuts the old stream off, and the client asks for the list again.
+- Notices reach an agent on its next tool reply and at session start, not as a push. The MCP endpoint is stateless, so there are no server-sent events between calls. A listening stream must not be told that the tools changed when it opens: a client answers by connecting again, and one did so 47,000 times in two hours on 18 December 2026. `brief` names every tool instead.
 - The dispatcher posts a small JSON message to a lane's wake address; no lane has one set yet.
 - Mail-in and bookmark subscriptions from the design. Subscriptions are web addresses only.
 

@@ -28,7 +28,7 @@ node scripts/verify-app.mjs get / --out /tmp/page.html   # a page, signed in as 
 | `mcp.collaborate` | Asks others for work and takes it | `request`, notices on replies | `library/desk.test.ts`: random sequences against a model of the lease, wake addresses, notices |
 | `mcp.inquire` | Keeps a question and its notebook | `inquire` | `library/desk.test.ts`: statement, sittings, what a notebook must have |
 | `mcp.subscribe` | Has the library watch a page | `subscribe`, cron | `library/sources.test.ts`: baseline, changes, misses, pausing, over simulated days |
-| `mcp.contract` | Finds the same tools and arguments as before, and hears of new ones when it reconnects | `tools/list`, `subscriptions/listen` | `integration/library.test.ts` against `golden/__snapshots__/tools.json`; `contract/repository.test.ts` for the list in `brief` |
+| `mcp.contract` | Finds the same tools and arguments as before, and is not sent round in circles by a listening stream | `tools/list`, `subscriptions/listen` | `integration/library.test.ts` against `golden/__snapshots__/tools.json`; `contract/repository.test.ts` for the list in `brief` |
 
 ## For a reader, in a browser
 
