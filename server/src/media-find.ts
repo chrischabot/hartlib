@@ -1,6 +1,7 @@
 // Finding media: by words, by meaning, and by collection, kind and tag.
 import { type Env, refuse } from "./core";
 import { MEDIA_KINDS } from "./file-types";
+import { byMeaning } from "./meaning";
 import { type MediaRow, tagsOf } from "./media";
 import { matchOf, phrases, RANKED, terms } from "./text";
 
@@ -38,7 +39,7 @@ async function matching(env: Env, query: string): Promise<string[]> {
 		add(rows.results);
 	}
 	if (found.size < 8 && env.SEARCH && plain) {
-		const near = await env.SEARCH.search({ query, ai_search_options: { retrieval: { retrieval_type: "hybrid", max_num_results: 20 } } }).catch(() => null);
+		const near = await byMeaning(env.SEARCH, query).catch(() => null);
 		add((near?.chunks ?? []).flatMap((chunk) => chunk.item.key.match(/^media-(M\d{4,})\.md$/)?.[1] ?? []).map((ref) => ({ ref })));
 	}
 	return [...found];

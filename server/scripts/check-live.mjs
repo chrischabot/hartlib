@@ -15,8 +15,8 @@ const { rpc, call } = client(origin, JSON.parse(readFileSync(flag("--keys-file",
 // On 13 December 2026 a chapter with its evidence took 157 ms at the median and 479 ms at the slowest.
 const MEDIAN_LIMIT_MS = 500;
 const SLOWEST_LIMIT_MS = 2000;
-// The index by meaning is given four seconds before a search answers without it.
-const SEARCH_LIMIT_MS = 5000;
+// Without the index's reranker, on 18 December 2026, a search took about a second.
+const SEARCH_LIMIT_MS = 2500;
 
 let failed = 0;
 const check = (name, ok, detail = "") => {
