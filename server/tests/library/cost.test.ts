@@ -52,6 +52,9 @@ function watched(): { env: Env; asked: Array<{ sql: string; binds: unknown[] }>;
 const LARGE =
 	/^SCAN (facts|f|events|book_text|t|source_text|sources|s|search_rows|r|search_idx|source_idx|i)\b(?!.*(USING (COVERING )?INDEX|VIRTUAL TABLE INDEX \d+:(=|rM)))/;
 
+/** Nor are the facts gone through by their status, which thousands share, when few are wanted. */
+const BY_STATUS = /facts_status/;
+
 async function readThrough(work: (env: Env) => Promise<unknown>): Promise<string[]> {
 	const { env, asked } = watched();
 	await work(env);
@@ -61,7 +64,7 @@ async function readThrough(work: (env: Env) => Promise<unknown>): Promise<string
 		const plan = await it.env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
 			.bind(...binds)
 			.all<{ detail: string }>();
-		for (const { detail } of plan.results) if (LARGE.test(detail)) found.push(`${detail} — ${sql.slice(0, 160)}`);
+		for (const { detail } of plan.results) if (LARGE.test(detail) || BY_STATUS.test(detail)) found.push(`${detail} — ${sql.slice(0, 160)}`);
 	}
 	return found;
 }

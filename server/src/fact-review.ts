@@ -58,8 +58,8 @@ async function judged(env: Env, lane: Lane, fact: FactRow, args: ReviewFactArgs)
 	return { status, data };
 }
 
-/** The facts that wait on others: few, and in an index of their own (facts_counter). */
-const WAITING = "json_type(data, '$.counter') = 'array' AND status IN ('proposed', 'checked')";
+/** The facts that wait on others: few, and in an index of their own. It is named, because SQLite on its own goes by the status, which is that of thousands. */
+const WAITING = "SELECT * FROM facts INDEXED BY facts_counter WHERE json_type(data, '$.counter') = 'array' AND status IN ('proposed', 'checked')";
 
 /** held is the fact as a caller has just read it, to save reading it again. */
 export async function reviewFact(env: Env, lane: Lane, args: ReviewFactArgs, ctx?: ExecutionContext, held?: FactRow): Promise<string> {
@@ -89,7 +89,7 @@ export async function reviewFact(env: Env, lane: Lane, args: ReviewFactArgs, ctx
 				fact.status,
 				fact.data,
 			),
-			...(args.verdict === "supported" && !args.retire && !args.challenge ? [env.DB.prepare(`SELECT * FROM facts WHERE ${WAITING}`)] : []),
+			...(args.verdict === "supported" && !args.retire && !args.challenge ? [env.DB.prepare(WAITING)] : []),
 		]);
 		if (!saved!.meta.changes) continue;
 		// A fact this one refutes is settled now that the refutation is checked.
