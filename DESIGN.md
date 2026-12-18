@@ -39,11 +39,11 @@ Each item states what draft 1 said, what is wrong with it, and what replaces it.
 
 1. **The back end cannot "run research", and should not.** Draft 1 gave the back end the job of running deep research and adversarial evaluation. MCP's sampling feature, the only protocol route by which a server could borrow a client's model, was deprecated in July 2026. More to the point, the agents already have search, browsers and judgement, and duplicating those in a server would produce a second, worse researcher. The library keeps and teaches; the visitors research.
 
-2. **A wiki that models freely rewrite degrades.** One study reports about a quarter of documents corrupted after twenty rounds of delegated edits, and an account of agent memory describes a wiki growing to 1.77 times the size of its sources. Books are still the right form for what researchers produce, so the answer is to protect them: facts live in their own layer beneath the books, and a book is revised one chapter at a time as a new edition that the server compares with the last, with every edition kept.
+2. **A wiki that models freely rewrite degrades.** One study reports that even the strongest models corrupted an average of 25 per cent of a document's content by the end of a long series of delegated edits, and an account of agent memory describes a wiki growing to 1.77 times the size of its sources. Books are still the right form for what researchers produce, so the answer is to protect them: facts live in their own layer beneath the books, and a book is revised one chapter at a time as a new edition that the server compares with the last, with every edition kept.
 
 3. **A prove pass and a disprove pass are weaker than they sound.** A verification study reports that models approve their own errors more often than others', and studies of multi-agent discussion report that it erases facts that matter. What is reported to help is a challenge that retrieves new evidence. The council of draft 1 becomes a rule: a reviewer is from a different model family than the author, and a refutation must bring a new source.
 
-4. **Citations need a gate.** Evaluations of commercial deep research report that cited links support the sentence they are attached to only 39 to 77 per cent of the time. A fact here cites a stored copy and an exact passage, the server confirms the passage exists, and a reviewer confirms it supports the statement.
+4. **Citations need a gate.** A study of 14 models writing reports with citations found that for the strongest of them the cited page supported the claim only 39 to 77 per cent of the time. A fact here cites a stored copy and an exact passage, the server confirms the passage exists, and a reviewer confirms it supports the statement.
 
 5. **Cloudflare is the wrong place to do the looking.** Draft 1 placed spidering and monitoring on Cloudflare. Its browser service is always identified as a bot, and Reddit, X, Discord and the Chinese venues are closed to it. The researchers, with their vendors' search and their own browsers, see far more. The library fetches only to keep a copy of what a researcher cites.
 
@@ -486,7 +486,7 @@ Platform and protocol:
 Knowledge bases, research and verification (all reported):
 
 - Karpathy's LLM wiki: unchanged raw sources, a lint pass, an append-only log. https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f
-- "LLMs Corrupt Your Documents When You Delegate", Microsoft Research, arXiv 2604.15597, read through a secondary summary.
+- "LLMs Corrupt Your Documents When You Delegate", Microsoft Research, arXiv 2604.15597. https://arxiv.org/abs/2604.15597
 - Anthropic, "The components of agent memory". https://anthropic.com/engineering/components-of-agent-memory
 - Anthropic's multi-agent research system. https://www.anthropic.com/engineering/multi-agent-research-system
 - "Cited but Not Verified". https://arxiv.org/abs/2605.06635
