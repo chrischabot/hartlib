@@ -47,28 +47,37 @@ async function bookNames(env: Env, query: string, hits: Map<string, Hit>, exact:
 	const names = new Map(results.map((row) => [row.id, normalized(row.title)]));
 	const covers = (name: string) => wanted.every((word) => ` ${name} `.includes(` ${word} `));
 	const mentions = (name: string) => wanted.some((word) => ` ${name} `.includes(` ${word} `));
+	const whole = normalized(query);
+	// A singular subject can name a plural volume. Keep the expansion to the complete title.
+	const direct = (title: string) => title === whole || (/[a-z]{3}$/.test(whole) && title === `${whole}s`);
 	const named = new Set<string>();
 	const found = new Set<string>();
 	for (const { id, part_of } of results) {
 		const title = names.get(id)!;
-		if (covers(title) || (part_of && mentions(title) && covers(`${names.get(part_of) ?? ""} ${title}`))) named.add(id);
+		if (direct(title) || covers(title) || (part_of && mentions(title) && covers(`${names.get(part_of) ?? ""} ${title}`))) named.add(id);
 	}
 	for (const key of exact) found.add(hits.get(key)!.ref);
 	// A title-only result points at the book. Don't invent a passage or fetch every abstract.
 	for (const ref of named) if (!found.has(ref)) hits.set(ref, { kind: "book", ref, part: "", snippet: "", score: 0 });
 
 	// Each rank sum is at most 2/60. A direct name wins, with fusion breaking ties within a tier.
-	const whole = normalized(query);
 	for (const [key, hit] of hits) {
 		if (hit.kind !== "book") continue;
 		const title = names.get(hit.ref) ?? "";
 		const chapter = normalized(hit.part);
-		if (chapter === whole || title === whole) hit.score += 6;
+		// For a project name, prefer the work headed by it. For a longer question, look for the intact phrase.
+		const topic = title.startsWith(`${whole} `) || (wanted.length > 1 && ` ${title} `.includes(` ${whole} `));
+		if (direct(title) || chapter === whole) hit.score += 7;
+		else if (topic) hit.score += 6;
 		else if (covers(chapter) && covers(title)) hit.score += 5;
 		else if (covers(chapter)) hit.score += 4;
 		else if (named.has(hit.ref) && (!hit.part || exact.has(key))) hit.score += 3;
 		else if (covers(`${title} ${chapter}`)) hit.score += 2;
 		else if (exact.has(key) && mentions(title) && mentions(chapter)) hit.score += 1;
+		if (direct(title) || topic) {
+			if (covers(chapter)) hit.score += 0.2;
+			else if (chapter === "abstract") hit.score += 0.1;
+		}
 	}
 }
 

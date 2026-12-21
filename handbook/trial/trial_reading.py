@@ -70,9 +70,12 @@ def cmd_search(lib: Library, args: argparse.Namespace) -> None:
         headings = [line[3:] for line in text.splitlines() if line.startswith("## ")]
         parent = titles.get(book.get("part_of"), "")
         named = hit(title) or (hit(parent + " " + title) and any(w in title.lower() for w in words))
-        if named or hit(title + " " + text):
-            direct = " ".join(words) in (name.lower() for name in [title, *headings])
-            matches.append((0 if direct else 1 if any(map(hit, headings)) else 2 if named else 3, book))
+        query = " ".join(words)
+        direct = query in (name.lower() for name in [title, *headings]) or title.lower() == query + "s"
+        if direct or named or hit(title + " " + text):
+            topic = title.lower().startswith(query + " ") or (len(words) > 1 and f" {query} " in f" {title.lower()} ")
+            rank = 0 if direct else 1 if topic else 2 if any(map(hit, headings)) else 3 if named else 4
+            matches.append((rank, book))
     for _, book in sorted(matches, key=lambda pair: pair[0]):
         print(f"{book['id']}  book ({book['kind']}, edition {book['edition']})  {book['title']}")
         found += 1

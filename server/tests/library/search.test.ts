@@ -38,6 +38,20 @@ test("a question can name the volume and a part whose new title has no indexed p
 	expect(await search(it.env, companion, { query: "Estuary field guide", limit: 1 })).toMatch(new RegExp(`^${whole} `));
 });
 
+test("a project or subject name opens the main work before chapters mentioning it", async () => {
+	const overview = await it.book("Larkspur field guide", "## 2. Field guide to nesting\n\nWatch the trees.");
+	const subject = await it.book("Garden birds", "## Nesting\n\nWatch the hedge.");
+	await it.book("Cooking with Larkspur", "## First dinner in Larkspur\n\nGarden bird survey.\n\n## Garden bird counts\n\nAt dusk.");
+	it.search.answer = [];
+	expect(await search(it.env, companion, { query: "field guide", limit: 1 })).toContain('chapter "2. Field guide to nesting"');
+	for (const [query, id] of [
+		["Larkspur", overview],
+		["garden bird", subject],
+	] as const) {
+		expect(await search(it.env, companion, { query, limit: 1 })).toMatch(new RegExp(`^${id} `));
+	}
+});
+
 test("separate books get a turn and each chapter stays under its own book", async () => {
 	const one = await it.book("Orchard calendar", "## Orchard calendar in May\n\nThin the apples.\n\n## Orchard calendar in June\n\nCheck the pears.");
 	const two = await it.book("Horticulture", "## Seasons\n\nKeep an orchard calendar.");
