@@ -2,10 +2,55 @@ import { expect, test } from "vitest";
 import { reindex } from "../../src/admin";
 import { reviewFact } from "../../src/fact-review";
 import { search } from "../../src/search";
+import { attachPart } from "../../src/volumes";
 import { LANES, library } from "./harness";
 
 const { claude, companion } = LANES;
 const it = library();
+
+test("a chapter named for the question beats repeated passages in a survey, even with one result", async () => {
+	const survey = await it.book("Publisher survey", "## Offices\n\nA product launch at head office.");
+	const guide = await it.book("How to launch a product", "## Product launch through video\n\nChoose what to demonstrate.");
+	await it.settled();
+	const mention = [...it.search.held].find(([key, content]) => key.startsWith(`book-${survey}.`) && content.includes("head office"))![0];
+	it.search.answer = Array(12).fill(mention);
+	const reply = await search(it.env, companion, { query: "product launch", limit: 1 });
+	expect(reply).toMatch(new RegExp(`^${guide} .*\\n    chapter "Product launch through video"`));
+});
+
+test("multiple chunks of one chapter count once against a chapter found by both indexes", async () => {
+	const book = await it.book("Waterworks", "## East\n\nOak floodgates.\n\n## West\n\nThe sluice is made of wood.");
+	await it.settled();
+	const key = (passage: string) => [...it.search.held].find(([id, text]) => id.startsWith(`book-${book}.`) && text.includes(passage))![0];
+	it.search.answer = [key("wood"), key("wood"), key("wood"), key("Oak")];
+	const reply = await search(it.env, claude, { query: "oak floodgates", kinds: ["book"], limit: 1 });
+	expect(reply).toContain('chapter "East"');
+});
+
+test("a question can name the volume and a part whose new title has no indexed passage", async () => {
+	const whole = await it.book("Estuary field guide", "## Overview\n\nWhich birds visit the salt marsh?");
+	const part = await it.book("Birds", "## In spring\n\nAvocets nest here.");
+	await attachPart(it.env, claude, { book: whole, part, title: "Salt marsh birds" });
+	it.search.answer = [];
+	const query = "estuary salt marsh";
+	expect(await search(it.env, companion, { query, kinds: ["book"], limit: 1 })).toMatch(new RegExp(`^${part} .*a part of ${whole}.*Salt marsh birds`));
+	expect(await search(it.env, companion, { query, kinds: ["fact"] })).not.toContain(part);
+	expect(await search(it.env, companion, { query: "Estuary field guide", limit: 1 })).toMatch(new RegExp(`^${whole} `));
+});
+
+test("separate books get a turn and each chapter stays under its own book", async () => {
+	const one = await it.book("Orchard calendar", "## Orchard calendar in May\n\nThin the apples.\n\n## Orchard calendar in June\n\nCheck the pears.");
+	const two = await it.book("Horticulture", "## Seasons\n\nKeep an orchard calendar.");
+	it.search.answer = [];
+	const args = { query: "orchard calendar", kinds: ["book"] };
+	const pair = await search(it.env, companion, { ...args, limit: 2 });
+	expect(pair.match(/^B\d+/gm)).toEqual([one, two]);
+	const all = await search(it.env, companion, args);
+	const [first, second] = all.split(`${two}  book`);
+	expect(first).toContain('chapter "Orchard calendar in June"');
+	expect(second).toContain('chapter "Seasons"');
+	expect(second).not.toContain("Orchard calendar in May");
+});
 
 test("a record found only by its meaning is listed beside those found by words", async () => {
 	const worded = await it.fact("The parcel is collected by a courier.");

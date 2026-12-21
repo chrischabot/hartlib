@@ -29,13 +29,73 @@ const RECORDS = ["book", "fact", "media"];
 /** With fewer rows than this that hold every word, those that hold some are added. */
 const FEW = 8;
 
+const normalized = (value: string): string =>
+	value
+		.toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+		.trim();
+
+/** A volume and a part can name the topic between them. These names can change without a new chapter edition. */
+async function bookNames(env: Env, query: string, hits: Map<string, Hit>, exact: Set<string>): Promise<void> {
+	const wanted = phrases(query).map(normalized).filter(Boolean);
+	if (!wanted.length) return;
+	const { results } = await env.DB.prepare("SELECT id, title, part_of FROM books WHERE folded_into IS NULL").all<{
+		id: string;
+		title: string;
+		part_of: string | null;
+	}>();
+	const names = new Map(results.map((row) => [row.id, normalized(row.title)]));
+	const covers = (name: string) => wanted.every((word) => ` ${name} `.includes(` ${word} `));
+	const mentions = (name: string) => wanted.some((word) => ` ${name} `.includes(` ${word} `));
+	const named = new Set<string>();
+	const found = new Set<string>();
+	for (const { id, part_of } of results) {
+		const title = names.get(id)!;
+		if (covers(title) || (part_of && mentions(title) && covers(`${names.get(part_of) ?? ""} ${title}`))) named.add(id);
+	}
+	for (const key of exact) found.add(hits.get(key)!.ref);
+	// A title-only result points at the book. Don't invent a passage or fetch every abstract.
+	for (const ref of named) if (!found.has(ref)) hits.set(ref, { kind: "book", ref, part: "", snippet: "", score: 0 });
+
+	// Each rank sum is at most 2/60. A direct name wins, with fusion breaking ties within a tier.
+	const whole = normalized(query);
+	for (const [key, hit] of hits) {
+		if (hit.kind !== "book") continue;
+		const title = names.get(hit.ref) ?? "";
+		const chapter = normalized(hit.part);
+		if (chapter === whole || title === whole) hit.score += 6;
+		else if (covers(chapter) && covers(title)) hit.score += 5;
+		else if (covers(chapter)) hit.score += 4;
+		else if (named.has(hit.ref) && (!hit.part || exact.has(key))) hit.score += 3;
+		else if (covers(`${title} ${chapter}`)) hit.score += 2;
+		else if (exact.has(key) && mentions(title) && mentions(chapter)) hit.score += 1;
+	}
+}
+
+/** Give another book a place before returning more chapters of the same book. */
+function distinctFirst(list: Hit[]): Hit[] {
+	const seen = new Set<string>();
+	const first: Hit[] = [];
+	const rest: Hit[] = [];
+	for (const hit of list) {
+		(seen.has(hit.ref) ? rest : first).push(hit);
+		seen.add(hit.ref);
+	}
+	return first.concat(rest);
+}
+
 export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<string> {
 	const limit = Math.min(args.limit ?? 20, 50);
 	const allowed = new Set(args.kinds?.length ? args.kinds : [...RECORDS, "source", "specimen"]);
 	const hits = new Map<string, Hit>();
+	const exactBooks = new Set<string>();
+	const voted = new Set<string>();
 	const add = (hit: Hit, rank: number): void => {
 		// A long source is indexed in parts; it is one result.
 		const key = hit.kind === "book" && hit.part ? `${hit.ref}|${hit.part}` : hit.ref;
+		// One vote per index. A looser word query can repeat a hit, and one chapter can return many chunks.
+		if (voted.has(key)) return;
+		voted.add(key);
 		const held = hits.get(key);
 		// Reciprocal rank fusion across the indexes.
 		const score = 1 / (60 + rank);
@@ -101,6 +161,7 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 			wantsPages && some !== every && exactPages.length < FEW ? pages(some, 20) : [],
 		]);
 		for (const rows of [...byKind(exact), exactPages]) addRows(rows);
+		for (const key of hits.keys()) if (key.startsWith("B")) exactBooks.add(key);
 		for (const rows of [...byKind(partly), partlyPages]) addRows(rows, 30);
 	}
 	const plain = args.query.replace(/[%_]/g, " ").trim();
@@ -135,11 +196,14 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 
 	const meant = (await near)?.chunks ?? [];
 	const chapters = await chaptersNamed(env, meant);
+	voted.clear();
 	for (const [i, chunk] of meant.entries()) {
 		const m = chunk.item.key.match(/^(source|fact|book|media)-([A-Z]\d{4,})\./);
 		if (!m) continue;
 		add({ kind: m[1]!, ref: m[2]!, part: chapters.get(chunk.item.key) ?? "", snippet: chunk.text.slice(0, 240), score: 0 }, i);
 	}
+
+	if (allowed.has("book") && words.length) await bookNames(env, args.query, hits, exactBooks);
 
 	// Books and facts take most of the room; media and sources fill what is left.
 	const order = { book: 0, fact: 1, media: 2, source: 3, specimen: 3 } as Record<string, number>;
@@ -182,6 +246,7 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 		return f?.status === "proposed" ? (returned(json(f.data, {})) ? 2 : 1) : 0;
 	};
 	const byKind = [0, 1, 2, 3].map((slot) => eligibleHits.filter((h) => order[h.kind] === slot).sort((a, b) => priority(a) - priority(b) || b.score - a.score));
+	byKind[0] = distinctFirst(byKind[0]!);
 	const share = (byKind[2]!.length ? [0.3, 0.3, 0.2, 0.2] : [0.4, 0.4, 0, 0.2]).map((part, slot) =>
 		slot < 2 ? Math.ceil(limit * part) : part && Math.max(2, Math.floor(limit * part)),
 	);
@@ -191,21 +256,20 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 
 	if (lane.scope !== "reader") await quotePages(env, ranked, first);
 	const lines: string[] = [];
-	const seenBooks = new Set<string>();
+	const bookLines = new Map<string, string[]>();
 	const seenSources = new Set<string>();
 	for (const hit of ranked.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || priority(a) - priority(b) || b.score - a.score)) {
 		const snippet = hit.snippet.replace(/\s+/g, " ").trim();
 		if (hit.kind === "book") {
 			const book = books.get(hit.ref);
 			if (!book) continue;
-			if (!seenBooks.has(book.id)) {
-				seenBooks.add(book.id);
+			if (!bookLines.has(book.id)) {
 				const d = json<BookData>(book.data, {});
-				lines.push(
+				bookLines.set(book.id, [
 					`${book.id}  book (${book.kind}, edition ${book.edition}${d.result ? `, review: ${d.result.result} at edition ${d.result.edition}` : ", unreviewed"}${book.part_of ? `, a part of ${book.part_of}` : ""})  ${book.title}`,
-				);
+				]);
 			}
-			if (hit.part) lines.push(`    chapter "${hit.part}": ${snippet}`);
+			if (hit.part) bookLines.get(book.id)!.push(`    chapter "${hit.part}": ${snippet}`);
 		} else if (hit.kind === "fact") {
 			const fact = facts.get(hit.ref);
 			if (!fact || fact.status === "retired") continue;
@@ -232,6 +296,7 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 			);
 		}
 	}
+	lines.unshift(...[...bookLines.values()].flat());
 	const shown = lines.length;
 	if (degraded.size) lines.push(`Partial search: ${[...degraded].join(" and ")} unavailable. An empty result is inconclusive.`);
 	if (!words.length && plain)

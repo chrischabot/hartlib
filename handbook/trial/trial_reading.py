@@ -61,11 +61,21 @@ def cmd_search(lib: Library, args: argparse.Namespace) -> None:
     words = [w.lower() for w in args.words]
     hit = lambda text: all(w in text.lower() for w in words)
     found = 0
-    for book in lib.load("books"):
+    matches = []
+    books = lib.load("books")
+    titles = {b["id"]: b["title"] for b in books}
+    for book in books:
         text = (lib.dir / "books" / book["file"]).read_text(encoding="utf-8")
-        if hit(book["title"] + " " + text):
-            print(f"{book['id']}  book ({book['kind']}, edition {book['edition']})  {book['title']}")
-            found += 1
+        title = book["title"]
+        headings = [line[3:] for line in text.splitlines() if line.startswith("## ")]
+        parent = titles.get(book.get("part_of"), "")
+        named = hit(title) or (hit(parent + " " + title) and any(w in title.lower() for w in words))
+        if named or hit(title + " " + text):
+            direct = " ".join(words) in (name.lower() for name in [title, *headings])
+            matches.append((0 if direct else 1 if any(map(hit, headings)) else 2 if named else 3, book))
+    for _, book in sorted(matches, key=lambda pair: pair[0]):
+        print(f"{book['id']}  book ({book['kind']}, edition {book['edition']})  {book['title']}")
+        found += 1
     for fact in lib.load("facts"):
         if fact["status"] != "retired" and hit(fact["text"]):
             print(f"{fact['id']}  fact [{fact['status']}, {fact['label']}]  {fact['text'][:110]}")

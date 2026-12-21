@@ -17,7 +17,7 @@ Hartlib is a research library shared by every agent the owner uses. You are a re
 
 ## Search, then read downwards
 
-1. `search` the question in the words a book would use. Filter by kind, or by subject for facts, when the first results are broad.
+1. `search` for the task. Include the project and the feature together, for example `estuary salt marsh` for the salt marsh study in an estuary field guide. Search favours matching titles and chapter headings and can match a volume and a part by their combined names. A title alone is a lead. Filter by kind, or by subject for facts, when the first results are broad.
 2. Read abstracts. An abstract is at most twelve statements and tells you whether the book is worth opening.
 3. Read the chapters you need, one at a time.
 4. Open a fact to see its evidence. Open a source only when you need the passage itself.

@@ -224,6 +224,12 @@ check(
 
 const found = await call("companion", "search", { query: `Parcelbot ${stamp}` });
 check("search finds the book and the fact", found.text.includes(bookId) && found.text.includes(factId), found.text.slice(0, 400));
+const byChapter = await call("companion", "search", { query: `Parcelbot ${stamp} Pricing`, kinds: ["book"], limit: 1 });
+check(
+	"a reader can name a book and chapter together",
+	byChapter.text.startsWith(bookId) && byChapter.text.includes('chapter "Pricing"'),
+	byChapter.text.slice(0, 400),
+);
 const table = await call("companion", "compare", { products: [`Parcelbot ${stamp}`] });
 check("compare computes the cell from the checked fact", table.text.includes("19 USD/month") && table.text.includes(factId), table.text);
 

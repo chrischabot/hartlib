@@ -11,7 +11,7 @@ research-loop skill's dataroom.py and uses only the Python standard library.
   hartlib.py init PATH [--seed]              create a library folder
   hartlib.py -L PATH -l LANE brief           status, notices, what needs doing
   hartlib.py -L PATH -l LANE guide NAME      a skill or reference from the handbook
-  hartlib.py -L PATH -l LANE search WORDS    books, facts and sources
+  hartlib.py -L PATH -l LANE search WORDS    books by title and heading first, then facts, sources and media
   hartlib.py -L PATH -l LANE read ID         any record (S, F, B, I, R ids)
   hartlib.py -L PATH -l LANE capture ...     hand over a source
   hartlib.py -L PATH -l LANE file fact|book|note ...
