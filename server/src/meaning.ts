@@ -21,13 +21,18 @@ const HOW = { reranking: { enabled: false }, query_rewrite: { enabled: false } }
 /** The kinds of record it holds. */
 export const HELD: readonly string[] = ["book", "fact", "media"];
 
-/** An item is named for its kind and record, so a span of names is a span of kinds. What else lies in the span is for the caller to leave out. */
-function spanOf(kinds: string[]): { filters?: { filename: { $gte: string; $lt: string } } } {
-	const wanted = kinds.filter((kind) => HELD.includes(kind)).sort();
-	return wanted.length ? { filters: { filename: { $gte: `${wanted[0]}-`, $lt: `${wanted.at(-1)}.` } } } : {};
+/**
+ * An item is named for its kind and record, so a span of names is a span of kinds. What else lies in the span is for the
+ * caller to leave out. A span is always given: without one, sources that had been deleted still took up places, and a
+ * question got 2 passages where with one it got 10.
+ */
+function spanOf(kinds: string[]): { filters: { filename: { $gte: string; $lt: string } } } {
+	const named = HELD.filter((kind) => kinds.includes(kind));
+	const wanted = (named.length ? named : [...HELD]).sort();
+	return { filters: { filename: { $gte: `${wanted[0]}-`, $lt: `${wanted.at(-1)}.` } } };
 }
 
-/** The passages nearest a question in meaning, best first, from these kinds of record or from all. */
+/** The passages nearest a question in meaning, best first, from these kinds of record or from all that it holds. */
 export async function byMeaning(index: Index, query: string, kinds: string[] = []): ReturnType<Index["search"]> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, reject) => {

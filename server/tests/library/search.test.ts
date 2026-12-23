@@ -141,7 +141,7 @@ test("a chapter found by its meaning is named, and a search for one kind asks fo
 	await search(it.env, claude, { query: "what keeps warmth", kinds: ["media", "fact"] });
 	expect(it.search.asked.at(-1)).toMatchObject({ retrieval: { filters: { filename: { $gte: "fact-", $lt: "media." } } } });
 	await search(it.env, claude, { query: "what keeps warmth" });
-	expect(JSON.stringify(it.search.asked.at(-1))).not.toContain("filters");
+	expect(it.search.asked.at(-1)).toMatchObject({ retrieval: { filters: { filename: { $gte: "book-", $lt: "media." } } } });
 });
 
 test("each kind keeps its place among the results, and a source shows the passage", async () => {
