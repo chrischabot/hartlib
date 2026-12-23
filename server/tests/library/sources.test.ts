@@ -10,7 +10,7 @@ import { DAY, HOUR, id, LANES, library } from "./harness";
 const { claude, codex, owner } = LANES;
 const it = library();
 const prose = "The courier collects a return within two days of the request. ".repeat(5);
-const take = (url: string, more = {}) => capture(it.env, claude, { url, title: "Returns", why: "test", rating: 4, ...more }, it.ctx);
+const take = (url: string, more = {}) => capture(it.env, claude, { url, title: "Returns", why: "test", rating: 4, ...more });
 
 describe("copying a page from its address", () => {
 	test("keeps the text, the bytes and who it is a copy of", async () => {
@@ -18,7 +18,8 @@ describe("copying a page from its address", () => {
 		const source = id(await take("https://shop.test/returns"));
 		expect(await readSource(it.env, claude, source)).toMatch(/witness: library; read via library_copy[\s\S]*The courier collects/);
 		expect(await (await it.env.BLOBS.get(`sources/${source}.raw`))!.text()).toBe(prose);
-		expect(it.search.held.get(`source-${source}.md`)).toContain("The courier collects");
+		await it.settled();
+		expect(it.search.held.has(`source-${source}.md`), "a source is found by its words, and not sent to the index by meaning").toBe(false);
 		expect(await take("http://www.shop.test/returns/?utm_source=x")).toContain(`${source} is already held`);
 		expect(await take("https://shop.test/returns", { again: true })).toContain(`later copy of ${source}`);
 	});
@@ -75,6 +76,7 @@ describe("purging a source", () => {
 		await it.env.BLOBS.put(`uploads/${upload}`, prose);
 		await it.env.DB.prepare("UPDATE uploads SET blob_key = ?, content_type = 'text/plain' WHERE id = ?").bind(`uploads/${upload}`, upload).run();
 		const source = id(await take(url, { upload_id: upload }));
+		it.search.held.set(`source-${source}.md`, prose);
 		const other = await it.source("Collected within two days, says a customer.");
 		const quotation = { kind: "quotation", source, quote: "within two days", origin: "the shop" };
 		const alone = await it.fact("Returns are collected within two days.", { evidence: quotation });
@@ -102,6 +104,7 @@ describe("purging a source", () => {
 
 	test("says when the index by meaning still holds it, and can be repeated", async () => {
 		const source = await it.source("Held in the index.");
+		it.search.held.set(`source-${source}.md`, "Held in the index, from before sources were left out of it.");
 		const remove = it.search.items.delete;
 		it.search.items.delete = async () => {
 			throw new Error("unreachable");
@@ -123,7 +126,7 @@ describe("purging a source", () => {
 
 describe("a subscription", () => {
 	const url = "https://vendor.test/changelog";
-	const run = () => runSubscriptions(it.env, it.ctx).then(it.settled);
+	const run = () => runSubscriptions(it.env).then(it.settled);
 	const state = (sub: string) =>
 		it.row<{ status: string; misses: number; last_run: string }>("SELECT status, misses, last_run FROM subscriptions WHERE id = ?", sub);
 	const copies = async () => (await it.row<{ n: number }>("SELECT count(*) AS n FROM sources WHERE url = ?", url))!.n;
@@ -234,7 +237,7 @@ describe("a site that does not behave", () => {
 			it.web.set("https://silent.test/", { silent: true });
 			await expect(take("https://silent.test/")).rejects.toThrow(/could not copy.*timeout.*upload it/i);
 			const sub = id(await subscribe(it.env, claude, { action: "add", url: "https://silent.test/", title: "Silent" }));
-			await runSubscriptions(it.env, it.ctx);
+			await runSubscriptions(it.env);
 			expect(await it.row("SELECT misses FROM subscriptions WHERE id = ?", sub)).toEqual({ misses: 1 });
 			await subscribe(it.env, claude, { action: "remove", id: sub });
 		} finally {
@@ -265,10 +268,10 @@ test("of many subscriptions, those that have waited longest are taken first, and
 		subs.push(id(await subscribe(it.env, claude, { action: "add", url: `https://many.test/${i}`, title: `Many ${i}`, every_hours: 24 })));
 	}
 	const never = async () => (await it.row<{ n: number }>("SELECT count(*) AS n FROM subscriptions WHERE status = 'active' AND last_run IS NULL"))!.n;
-	await runSubscriptions(it.env, it.ctx);
+	await runSubscriptions(it.env);
 	expect(await never()).toBe(3);
 	it.pass(6 * HOUR);
-	await runSubscriptions(it.env, it.ctx);
+	await runSubscriptions(it.env);
 	expect(await never()).toBe(0);
 	for (const sub of subs) await subscribe(it.env, claude, { action: "remove", id: sub });
 });

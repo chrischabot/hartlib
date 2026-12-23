@@ -67,7 +67,7 @@ export function library() {
 		pass: (ms: number): void => void vi.setSystemTime(Date.now() + ms),
 		async source(text: string, url = `https://example.com/${crypto.randomUUID()}`): Promise<string> {
 			const { capture } = await import("../../src/sources");
-			return id(await capture(it.env, LANES.claude, { url, title: "A page", why: "test", rating: 4, text: text.padEnd(210, " .") }, it.ctx));
+			return id(await capture(it.env, LANES.claude, { url, title: "A page", why: "test", rating: 4, text: text.padEnd(210, " .") }));
 		},
 		async fact(text: string, more: Partial<FactInput> = {}, lane: Lane = LANES.claude): Promise<string> {
 			const { fileFact } = await import("../../src/facts");

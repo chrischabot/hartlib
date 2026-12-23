@@ -416,14 +416,14 @@ const A_PASS = 20;
 const AT_ONCE = 4;
 
 /** The scheduled pass: copy each due subscription, and store a new source when the page changed. */
-export async function runSubscriptions(env: Env, ctx: ExecutionContext): Promise<void> {
+export async function runSubscriptions(env: Env): Promise<void> {
 	const active = await env.DB.prepare("SELECT * FROM subscriptions WHERE status = 'active' ORDER BY COALESCE(last_run, '')").all<SubscriptionRow>();
 	const due = active.results.filter((sub) => !sub.last_run || Date.now() - Date.parse(sub.last_run) >= sub.every_hours * 3600_000 - 600_000);
-	await severally(due.slice(0, A_PASS), AT_ONCE, (sub) => runSubscription(env, ctx, sub));
+	await severally(due.slice(0, A_PASS), AT_ONCE, (sub) => runSubscription(env, sub));
 	await forgetOld(env);
 }
 
-async function runSubscription(env: Env, ctx: ExecutionContext, sub: SubscriptionRow): Promise<void> {
+async function runSubscription(env: Env, sub: SubscriptionRow): Promise<void> {
 	let misses = sub.misses;
 	let sha = sub.last_sha;
 	try {
@@ -434,20 +434,15 @@ async function runSubscription(env: Env, ctx: ExecutionContext, sub: Subscriptio
 		const digest = await sha256(text);
 		if (digest !== sub.last_sha) {
 			// The first copy is a baseline, not news.
-			const result = await capture(
-				env,
-				LIBRARY,
-				{
-					url: sub.url,
-					title: `${sub.title} (${today()})`,
-					why: `subscription ${sub.id}`,
-					rating: 3,
-					again: true,
-					thin: true,
-					arrival: sub.last_sha ? sub.id : undefined,
-				},
-				ctx,
-			);
+			const result = await capture(env, LIBRARY, {
+				url: sub.url,
+				title: `${sub.title} (${today()})`,
+				why: `subscription ${sub.id}`,
+				rating: 3,
+				again: true,
+				thin: true,
+				arrival: sub.last_sha ? sub.id : undefined,
+			});
 			await logEvent(env, LIBRARY, sub.last_sha ? "arrival" : "baseline", sub.id, { result: result.slice(0, 120) });
 			sha = digest;
 		}

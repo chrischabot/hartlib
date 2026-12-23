@@ -3,7 +3,6 @@ import { type Env, eventOf, indexing, json, type Lane, logEvent, need, nextId, r
 import { documentText, hasWords } from "./documents";
 import { ask, bodyWithin, PAGE_LIMIT, TooLarge } from "./fetching";
 import { bareType, isPlainText, typeOf } from "./file-types";
-import { indexSemantic } from "./meaning";
 import type { SourceData } from "./records";
 import { htmlToText, looksBlocked, normalizeUrl, now, PART, parts, sha256, today, untrusted } from "./text";
 
@@ -120,7 +119,7 @@ async function officeText(bytes: ArrayBuffer, type: string, url: URL): Promise<s
 	return text;
 }
 
-export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: ExecutionContext): Promise<string> {
+export async function capture(env: Env, lane: Lane, args: CaptureArgs): Promise<string> {
 	need(lane, "researcher", "owner");
 	const readVia = args.read_via ?? (args.upload_id || args.text ? "own_browser" : "library_copy");
 	if (!READ_VIA.has(readVia)) refuse(`read_via is one of ${[...READ_VIA].join(", ")}`);
@@ -268,7 +267,6 @@ export async function capture(env: Env, lane: Lane, args: CaptureArgs, ctx?: Exe
 	]);
 	// A page this long is rare. The rest of its entries go one at a time, so that no request to the database is too large.
 	for (const [i, part] of kept.entries()) if (i > 0) await env.DB.batch(entry(part, i));
-	if (!args.specimen) indexSemantic(env, ctx, [{ name: `source-${id}.md`, content: `# ${args.title}\n\nSource ${id}. ${args.url}\n\n${text}` }]);
 	// The source now holds the bytes. The copy sent to the upload address would outlive a purge.
 	if (upload) {
 		await env.BLOBS.delete(upload.blob_key);

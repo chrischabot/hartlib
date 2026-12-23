@@ -147,7 +147,7 @@ describe("withdrawing work that should never have been filed", () => {
 	test("takes the notes, the search entries and the stored bytes with it", async () => {
 		const inquiry = id(await inquire(it.env, claude, { statement: { objective: "Stray", decision: "None." } }));
 		it.web.set("https://stray.test/", { body: "Stray bytes on a stray page. ".repeat(10) });
-		const source = id(await capture(it.env, claude, { url: "https://stray.test/", title: "Stray", why: "x", rating: 1 }, it.ctx));
+		const source = id(await capture(it.env, claude, { url: "https://stray.test/", title: "Stray", why: "x", rating: 1 }));
 		const fact = await it.fact("A stray page.", { evidence: { kind: "quotation", source, quote: "a stray page", origin: "x" } });
 		const book = await it.book("Stray volume", `## Found\n\nIt.[^${fact}]`, inquiry);
 		const note = id((await fileNote(it.env, claude, { on: book, text: "A note on it." })).replace(book, ""));

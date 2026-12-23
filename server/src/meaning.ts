@@ -1,5 +1,7 @@
 // The index by meaning, which is a service of its own (AI Search): asked, filled and emptied. The catalogue is the
-// record, and this a view of it that can be built again.
+// record, and this a view of it that can be built again. It holds what the library wrote and the owner's media. Sources are
+// found by their words alone: until 23 December 2026 they were in here too, where they were two thirds of what it cost to
+// fill and 86 in 100 of the passages it answered with, though a search lists them last.
 import { type Env, severally } from "./core";
 import { splitChapters } from "./text";
 
@@ -16,9 +18,12 @@ const ITEM = 3_500_000;
  */
 const HOW = { reranking: { enabled: false }, query_rewrite: { enabled: false } };
 
+/** The kinds of record it holds. */
+export const HELD: readonly string[] = ["book", "fact", "media"];
+
 /** An item is named for its kind and record, so a span of names is a span of kinds. What else lies in the span is for the caller to leave out. */
 function spanOf(kinds: string[]): { filters?: { filename: { $gte: string; $lt: string } } } {
-	const wanted = kinds.filter((kind) => kind !== "specimen").sort();
+	const wanted = kinds.filter((kind) => HELD.includes(kind)).sort();
 	return wanted.length ? { filters: { filename: { $gte: `${wanted[0]}-`, $lt: `${wanted.at(-1)}.` } } } : {};
 }
 
@@ -92,6 +97,26 @@ export async function unindexSemantic(env: Env, names: string[]): Promise<string
 		),
 	);
 	return left.flat();
+}
+
+/** Takes out some of the sources it was given before 23 December 2026. Says how many went, whether to ask again, and what went wrong. */
+export async function unindexSources({ items }: Index, count: number): Promise<{ removed: number; more: boolean; error?: string }> {
+	const per_page = Math.min(count, 50);
+	const { result } = await items.list({ search: "source-", per_page, page: 1 });
+	const found = result.filter(({ key }) => key.startsWith("source-"));
+	let error: string | undefined;
+	const gone = await severally(found, SENDING, ({ id, key }) =>
+		patiently(() => items.delete(id), 1000).then(
+			() => 1,
+			(reason) => {
+				error = `${key}: ${String(reason).slice(0, 200)}`;
+				return 0;
+			},
+		),
+	);
+	const removed = gone.reduce<number>((sum, one) => sum + one, 0);
+	// What could not be removed is listed first again, so a slice that removed nothing is the last.
+	return { removed, more: removed > 0 && result.length === per_page, error };
 }
 
 /** A chapter's item: a heading may hold any character, and a name may not. */

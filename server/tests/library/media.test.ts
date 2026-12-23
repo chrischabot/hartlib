@@ -342,7 +342,7 @@ test("media are put back in the index by meaning with everything else", async ()
 });
 
 test("a PDF captured as a source is stored as words that can be quoted, and a scan is refused with what to do", async () => {
-	const take = (url: string) => capture(it.env, claude, { url, title: "Manual", why: "test", rating: 4 }, it.ctx);
+	const take = (url: string) => capture(it.env, claude, { url, title: "Manual", why: "test", rating: 4 });
 	it.web.set("https://maker.test/manual", {
 		type: "application/pdf",
 		body: pdf(...Array.from({ length: 5 }, () => "Turn the brass key twice before the lamp is lit.")),

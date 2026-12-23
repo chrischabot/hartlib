@@ -203,3 +203,32 @@ test("what is gone from the catalogue is taken out of the index by meaning, slic
 	}
 	expect([...gone, kept].map((fact) => it.search.held.has(`fact-${fact}.md`))).toEqual([false, false, true]);
 });
+
+test("sources are found by their words, and the index by meaning is neither asked for them nor left holding them", async () => {
+	const source = await it.source("The lock keeper keeps a ledger.");
+	const fact = await it.fact("The lock is of iron.");
+	await it.settled();
+	const asked = it.search.asked.length;
+	expect(await search(it.env, claude, { query: "keeper ledger", kinds: ["source"] })).toContain(source);
+	expect(it.search.asked.length).toBe(asked);
+	await search(it.env, claude, { query: "keeper ledger", kinds: ["source", "book"] });
+	expect(it.search.asked.at(-1)).toMatchObject({ retrieval: { filters: { filename: { $gte: "book-", $lt: "book." } } } });
+
+	for (const n of [1, 2, 3, 4, 5]) it.search.held.set(`source-S000${n}.md`, "From before.");
+	const { delete: remove } = it.search.items;
+	it.search.items.delete = async () => {
+		throw new Error("unreachable");
+	};
+	expect(await reindex(it.env, "source", "", 2)).toMatchObject({ indexed: 0, next: null, error: expect.stringContaining("unreachable") });
+	it.search.items.delete = remove;
+	let removed = 0;
+	let after: string | null = "";
+	while (after !== null) {
+		const slice: Awaited<ReturnType<typeof reindex>> = await reindex(it.env, "source", after, 2);
+		removed += slice.indexed;
+		after = slice.next;
+	}
+	expect(removed).toBe(5);
+	expect([...it.search.held.keys()].filter((key) => key.startsWith("source-"))).toEqual([]);
+	expect(it.search.held.has(`fact-${fact}.md`)).toBe(true);
+});

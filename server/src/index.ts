@@ -150,7 +150,7 @@ async function rest(request: Request, env: Env, ctx: ExecutionContext): Promise<
 			return Response.json({ url: await mintLink(env, body.email, target.name, body.days ?? 30) });
 		}
 		if (path === "/admin/subscriptions" && request.method === "POST") {
-			await runSubscriptions(env, ctx);
+			await runSubscriptions(env);
 			return text(`ran; ${await putAwayWhole(env, 20)} earlier editions put away\n`);
 		}
 		return text("Not found.", 404);
@@ -193,8 +193,8 @@ export default {
 		provider ??= new OAuthProvider<Env>(optionsFor(env));
 		return provider.fetch(request, env, ctx);
 	},
-	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-		await runSubscriptions(env, ctx);
+	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		await runSubscriptions(env);
 		await putAwayWhole(env, 20);
 	},
 } satisfies ExportedHandler<Env>;

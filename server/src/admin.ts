@@ -1,7 +1,7 @@
 // Owner-only upkeep: bringing a folder library into the catalogue, and rebuilding the semantic index.
 import { chapterEntries } from "./books";
 import { type Env, indexing, json, severally, unindexing } from "./core";
-import { bookItems, SENDING, sendItem, unindexSemantic } from "./meaning";
+import { bookItems, SENDING, sendItem, unindexSemantic, unindexSources } from "./meaning";
 import { finishMedia, type MediaRow, mediaText, semanticMedia } from "./media";
 import type { BookReview, Evidence, FactData, SourceData } from "./records";
 import { sourceText } from "./sources";
@@ -264,20 +264,18 @@ async function entriesOf(env: Env, refs: string[]): Promise<Map<string, Set<stri
 	return held;
 }
 
-/** Upload a slice of the catalogue to the semantic index, and put back what the full-text index lacks of it. Call repeatedly with the returned `next` until it is null. */
+/** Upload a slice of the catalogue to the semantic index, and put back what the full-text index lacks of it. Call repeatedly with the returned `next` until it is null. Sources are not kept there, so for them it takes out any that are. */
 export async function reindex(env: Env, kind: string, after: string, count: number): Promise<{ indexed: number; next: string | null; error?: string }> {
 	if (!env.SEARCH) return { indexed: 0, next: null, error: "no semantic index is bound" };
 	if (kind === "gone") return removeGone(env, after, count);
+	if (kind === "source") {
+		const { removed, more, error } = await unindexSources(env.SEARCH, count);
+		return { indexed: removed, next: more ? "more" : null, error };
+	}
 	let rows: Array<{ id: string; name: string; content: string }> = [];
 	/** Where the next slice of books begins, since a book is many items. */
 	let last: string | null | undefined;
-	if (kind === "source") {
-		const found = await env.DB.prepare("SELECT id, title, url FROM sources WHERE id > ? AND specimen = 0 AND status != 'purged' ORDER BY id LIMIT ?")
-			.bind(after, count)
-			.all<{ id: string; title: string; url: string }>();
-		for (const s of found.results)
-			rows.push({ id: s.id, name: `source-${s.id}.md`, content: `# ${s.title}\n\nSource ${s.id}. ${s.url}\n\n${await sourceText(env, s.id)}` });
-	} else if (kind === "fact") {
+	if (kind === "fact") {
 		const found = await env.DB.prepare("SELECT id, text, attribution, subject, key FROM facts WHERE id > ? AND status != 'retired' ORDER BY id LIMIT ?")
 			.bind(after, count)
 			.all<{ id: string; text: string; attribution: string; subject: string | null; key: string | null }>();
@@ -334,8 +332,7 @@ export async function reindex(env: Env, kind: string, after: string, count: numb
 async function removeGone(env: Env, after: string, count: number): Promise<{ indexed: number; next: string | null; error?: string }> {
 	const gone = await env.DB.prepare(
 		`SELECT name FROM (SELECT 'fact-' || id AS name FROM facts WHERE status = 'retired'
-		UNION ALL SELECT 'book-' || id FROM books WHERE folded_into IS NOT NULL
-		UNION ALL SELECT 'source-' || id FROM sources WHERE status = 'purged') WHERE name > ? ORDER BY name LIMIT ?`,
+		UNION ALL SELECT 'book-' || id FROM books WHERE folded_into IS NOT NULL) WHERE name > ? ORDER BY name LIMIT ?`,
 	)
 		.bind(after, count)
 		.all<{ name: string }>();

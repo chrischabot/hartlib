@@ -1,7 +1,7 @@
 // Search across the library: the full-text indexes and, where it is bound, the index by meaning, fused into one list.
 import { type Env, isStoredPage, json, type Lane } from "./core";
 import { type FactRow, returned } from "./facts";
-import { byMeaning, chapterItem } from "./meaning";
+import { byMeaning, chapterItem, HELD } from "./meaning";
 import { type MediaRow, opensTo } from "./media";
 import { mediaLine } from "./media-find";
 import type { BookData } from "./records";
@@ -121,7 +121,10 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 	const living = `(kind != 'fact' OR EXISTS (SELECT 1 FROM facts f WHERE f.id = ref AND f.status != 'retired'${args.subject ? " AND f.subject = ?" : ""}))`;
 	const subjectBind = args.subject ? [args.subject] : [];
 	// Asked at the same time as the words.
-	const near = env.SEARCH ? byMeaning(env.SEARCH, args.query, args.kinds).catch(() => void degraded.add("semantic index")) : undefined;
+	const near =
+		env.SEARCH && HELD.some((kind) => allowed.has(kind))
+			? byMeaning(env.SEARCH, args.query, args.kinds).catch(() => void degraded.add("semantic index"))
+			: undefined;
 	const rowsOf = async (sql: string, ...binds: unknown[]): Promise<Row[]> => {
 		try {
 			return (
@@ -207,7 +210,7 @@ export async function search(env: Env, lane: Lane, args: SearchArgs): Promise<st
 	const chapters = await chaptersNamed(env, meant);
 	voted.clear();
 	for (const [i, chunk] of meant.entries()) {
-		const m = chunk.item.key.match(/^(source|fact|book|media)-([A-Z]\d{4,})\./);
+		const m = chunk.item.key.match(/^(fact|book|media)-([A-Z]\d{4,})\./);
 		if (!m) continue;
 		add({ kind: m[1]!, ref: m[2]!, part: chapters.get(chunk.item.key) ?? "", snippet: chunk.text.slice(0, 240), score: 0 }, i);
 	}

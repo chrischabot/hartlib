@@ -306,7 +306,7 @@ The owner does not review queues. The site and `brief` open with one sentence: t
 
 ### Search
 
-Search runs three ways and merges the results: full-text search in the catalogue, hybrid semantic search with a reranker in Cloudflare AI Search, and exact match. Results are ordered books first (abstracts, then chapters), then facts, then sources, each with its status. Before a source is indexed, a header stating its title, entity, platform and date is prepended to each chunk from the catalogue, which needs no model.
+Search runs three ways and merges the results: full-text search in the catalogue, hybrid semantic search over books, facts and media in Cloudflare AI Search, and exact match. Results are ordered books first (abstracts, then chapters), then facts, then sources, each with its status. Sources are found by full-text search alone. They were in the semantic index until 23 December 2026, when they were two thirds of what indexing cost and 86 per cent of the passages it returned for fifteen test questions, although a search lists them last.
 
 ### The tools
 
@@ -347,7 +347,7 @@ The posture is to adopt new and beta services and draft MCP extensions wherever 
 | MCP server | Workers with the stateless `createMcpHandler`, on the 2026-07-28 revision | Serving tools, prompts, the Skills extension, and Tasks and Events as the SDK gains them. |
 | Catalogue | D1 with FTS5 and trigram tokenising | Sources, entities, facts, evidence, observations, book records and editions, inquiries, requests, lanes, the log. |
 | Sources and book text | R2 | Content-addressed. Researchers upload large files through presigned addresses. |
-| Semantic search | AI Search | Documents pushed through its Items API so that they are indexed at once. One instance for books and facts, one for sources. |
+| Semantic search | AI Search | Documents pushed through its Items API so that they are indexed at once. One instance, for books, facts and media. |
 | The library's copies | A plain fetch, then Browser Run for rendering and screenshots | Only to copy what researchers cite and to serve subscriptions. |
 | A mirror of the books | Artifacts (git-compatible) | Lets a researcher with a shell clone the library and read it as files, and gives every edition a diff. |
 | Subscriptions | Cron Triggers and Workflows | One Workflow per run; sleeping is free. |
@@ -359,7 +359,7 @@ The posture is to adopt new and beta services and draft MCP extensions wherever 
 
 The constraints that shaped the design: AI Search allows five custom metadata fields per instance, so it holds join keys and the catalogue holds the detail. It ingests no audio or video and skips large files, so transcripts and long PDFs are converted and split first. Its embedding model is fixed when an instance is created, so the multilingual choice is made at the start. The MCP handler is stateless. Storage bindings cannot presign, so signing keys are held as secrets. Conveniences that call a language model (the browser service's JSON extraction, AI Search's query rewriting and file summaries, Cloudflare's Agent Memory) stay off or unused, because the rule is that models on Cloudflare may convert formats and rank results and never decide what is true.
 
-Idle cost is the five dollars a month of the paid Workers plan. All reasoning is paid for through the agent subscriptions the owner already has.
+Idle cost is the five dollars a month of the paid Workers plan. AI Search has charged since 1 December 2026 for what it indexes, at $0.75 per million tokens after the first five million each month, and for searches, at $0.75 per thousand after the first thousand. All reasoning is paid for through the agent subscriptions the owner already has.
 
 ## 11. Security and conduct
 
